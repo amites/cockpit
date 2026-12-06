@@ -49,7 +49,9 @@ REPOS=$(jq -r '.reposDir // empty' "$SETTINGS" 2>/dev/null | sed "s|^~|$HOME|")
 SPACE_ROWS=$(jq -r '(.spaces // ["inbox", "terminal", "actions", "to-do", "runbook", "meetings"])[]
   | if type == "object" then . else {name: .} end
   | (if (.group | type) == "string" and (.group | test("^[A-Za-z0-9_-]+$")) then .group else "" end) as $group
-  | (if $group != "" and (.app == "inbox" or .app == "todo") then .app else "" end) as $app
+  | (if $group != "" and (.app == "inbox" or .app == "todo")
+      and (.name | IN("inbox", "terminal", "actions", "to-do", "todo", "runbook", "meetings", "monitor", "routines", "review", "mail") | not)
+     then .app else "" end) as $app
   | [.name, .icon // "", .cwd // "", $app, $group] | join("\u001f")' "$SETTINGS" 2>/dev/null) ||
   SPACE_ROWS=$(printf 'inbox\nterminal\nactions\nto-do\nrunbook\nmeetings')
 SPACES=$(printf '%s\n' "$SPACE_ROWS" | cut -d "$(printf '\037')" -f1)

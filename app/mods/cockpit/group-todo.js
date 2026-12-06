@@ -83,7 +83,7 @@ export default class GroupTodo {
     this.sel = null;
     this.filter = "";
     this.search.set_value("");
-    this.group = this.doc ? this.doc[id] ?? null : null;
+    this.group = this.doc && Object.hasOwn(this.doc, id) ? this.doc[id] : null;
     this.selectFirst();
     cx?.notify();
   }
@@ -104,7 +104,7 @@ export default class GroupTodo {
   take(doc, cx) {
     const before = this.group;
     this.doc = doc && typeof doc === "object" ? doc : {};
-    this.group = this.id ? this.doc[this.id] ?? null : null;
+    this.group = this.id && Object.hasOwn(this.doc, this.id) ? this.doc[this.id] : null;
     this.docSeen = true;
     if (before && this.group) {
       const known = new Set((before.tasks ?? []).map((t) => t.key));
@@ -251,7 +251,8 @@ export default class GroupTodo {
     const k = e.keystroke;
     const mode = this.mode;
     if (mode?.kind === "confirm") {
-      if (k === "y" || k === "enter") this.answer(cx, true);
+      // Only y: Enter opened this dialog (the picker, the add field), so a repeat or a double press must not answer it.
+      if (k === "y") this.answer(cx, true);
       else this.answer(cx, false);
       return true;
     }

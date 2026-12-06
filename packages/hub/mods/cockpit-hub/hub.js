@@ -94,6 +94,8 @@ const RUNNER_ACTS = {
 };
 /** The app behind a pinned space's name, as `cockpit focus space:<name>` gives it. */
 const SPACES = { inbox: "inbox", runbook: "runbook", "to-do": "todo", todo: "todo", meetings: "meetings", monitor: "monitor", routines: "routines", mail: "mail" };
+/** Every built-in space's name, apps or not: a group space never takes one. */
+const BUILT_IN_SPACES = Object.freeze(Object.assign(Object.create(null), SPACES, { terminal: "", actions: "", review: "review", home: "" }));
 
 /** Brings an app into view on this desktop, without a row to select. */
 function localShow(app) {
@@ -179,6 +181,8 @@ export function groupSpaces(config) {
     if (!s || typeof s !== "object" || typeof s.name !== "string" || !s.name) continue;
     const app = typeof s.app === "string" ? s.app.toLowerCase() : "";
     if (!GROUP_SPACE_APPS.includes(app) || typeof s.group !== "string" || !(s.group in groups)) continue;
+    // A built-in space's name stays the built-in's.
+    if (Object.hasOwn(BUILT_IN_SPACES, s.name)) continue;
     const g = groups[s.group];
     out[s.name] = { app, group: g.id, groupName: g.name, confirm: g.confirm, icon: typeof s.icon === "string" ? s.icon : null };
   }

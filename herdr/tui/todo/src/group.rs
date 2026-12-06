@@ -237,7 +237,7 @@ impl GroupApp {
                 }
             }),
             Mode::ConfirmAdd { project, section, name, text } => {
-                if matches!(key.code, KeyCode::Char('y') | KeyCode::Enter) {
+                if key.code == KeyCode::Char('y') {
                     let group = self.id.clone();
                     let armed = format!("add-{section}");
                     self.act("task_add", vec![json!(group), json!({"projectId": project, "sectionId": section, "text": text})], Some(armed));
@@ -253,8 +253,9 @@ impl GroupApp {
                 }
             }),
             Mode::Move { task, at } => self.move_key(key, task, at),
+            // Only y answers yes: Enter opened the dialog, so a repeat or a double press must not answer it.
             Mode::Confirm { task, section, name } => match key.code {
-                KeyCode::Char('y') | KeyCode::Enter => {
+                KeyCode::Char('y') => {
                     let armed = format!("move-{}", text(&task["key"]));
                     self.act("task_move", vec![task, json!({"sectionId": section})], Some(armed));
                     self.note = format!("moving to {name}");
@@ -573,6 +574,12 @@ mod tests {
         assert!(sent.borrow().is_empty(), "nothing moves before the answer");
         press(&mut app, KeyCode::Char('n'));
         assert!(sent.borrow().is_empty());
+        // Enter, the key that opened the dialog, never answers it.
+        press(&mut app, KeyCode::Char('m'));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Enter);
+        assert!(sent.borrow().is_empty(), "a second Enter confirmed: {:?}", sent.borrow());
         press(&mut app, KeyCode::Char('m'));
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Enter);

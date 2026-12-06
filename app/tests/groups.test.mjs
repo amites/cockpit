@@ -232,3 +232,11 @@ test("complete and reopen go through the to-do's task actions; the hub's error s
   assert.deepEqual(sent.map((s) => s.action), ["task_complete", "task_reopen"]);
   assert.deepEqual(toasts, ["needs your confirm: nope", "ok"]);
 });
+
+test("a group space never takes a built-in space's name", async () => {
+  const hub = await load("./hub.js");
+  const groupSpaces = hub.groupSpaces;
+  const config = { groups: [{ id: "acme", name: "Acme", todo: { command: ["x"] } }],
+    spaces: [{ name: "inbox", app: "inbox", group: "acme" }, { name: "to-do", app: "todo", group: "acme" }, { name: "acme", app: "inbox", group: "acme" }] };
+  assert.deepEqual(plain(Object.keys(groupSpaces(config))), ["acme"]);
+});
