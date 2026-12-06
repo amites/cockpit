@@ -2,7 +2,7 @@
 // terminal, in the tab the chat stands in for; the side panel shows that tab zoomed on the browser, beside the chat.
 
 import { run, panes, focused, layout, shared, setShared } from "herdr";
-import { openPanel, closePanel, panelOpen } from "./commands.js";
+import { openPanel, closePanel, panelOpen, panelFull } from "./commands.js";
 import { layoutName, nodeOf } from "./screens.js";
 
 /** The side panel's child that shows the browser (cockpit-chat.json). */
@@ -115,7 +115,7 @@ export function syncBrowser(now = Date.now()) {
 /** Opens the panel on the browser, wide enough for a page. */
 function open(tree) {
   const width = nodeOf("panel", tree)?.size?.px ?? 0;
-  if (width < WIDTH) run("layout.resize", { id: "panel", px: WIDTH });
+  if (width < WIDTH && !panelFull(tree)) run("layout.resize", { id: "panel", px: WIDTH });
   openPanel(BROWSER);
 }
 

@@ -608,7 +608,9 @@ write checks first that HEAD has not moved and no `index.lock` is held. Its diff
 runs ripgrep (`git grep` where it is missing) as you type inside a repository, with case, whole words, patterns, globs
 to include and exclude and ignored files; results group by file, a click opens the match in a temporary tab, F4 steps
 through them. Replace all shows every change as a diff first and writes only once confirmed, leaving a match whose file
-moved since; the last replacement can be undone. Review follows the latest repository too, with the same pills.
+moved since; the last replacement can be undone. Review follows the latest repository too, with the same pills. The
+activity bar's maximize button (⌃⌘0, `cockpit.panel-full`) has the panel fill the work area, the agent's view hidden
+behind it, and gives the width back when pressed again or when the panel closes.
 
 **The box** carries what the agent may do and which model answers it, both read from the session and set on it:
 `+` for a file, the permission mode, where it is, the model, and send. `/` completes the agent's own commands and
@@ -1871,6 +1873,10 @@ stretch of skips: it keeps the first skip's id).
   `review:mode:diff|walk`, `review:submit`, `review:to` (the menu), `review:to:<handle|new>`, `review:branch` (the
   menu), `review:branch:<name>|<repo>` (taken by the copy reviewing that repo), `review:follow:<handle>`
   (empty: the focus again).
+  Draft comments and the files marked viewed (`v`, or the footer's Mark viewed on the cursor's file; a viewed file folds)
+  are kept per repository, scope and branch in shared `review.drafts` and `review.viewed` (`drafts.js`, the 40 latest
+  of each), so a reload, a scope switch or a restart puts them back; a file's mark goes once its diff changes. Sending or
+  clearing the comments drops their draft. Copy (`y`) puts the comments on the clipboard as Markdown, grouped by file.
   The herdr TUI's review space (`cockpit review`, `prefix+shift+c`) reads the same scopes with `review::read` and
   sends through the same actions, to the agent it follows or the one `T` picks for the worktree (a driven session, or a
   new agent through `start work`).

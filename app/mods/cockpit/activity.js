@@ -1,13 +1,13 @@
 // The side panel's activity bar: one icon per panel (Documents, Review, Runbook, Files, Changes, the Chromium browser
 // when it is the side browser, and in the reading layout the terminal-browser beside the agent), the shown one marked
 // by an accent edge, each with the badge its view publishes as shared `badge.<name>` = {count, tone}; a click switches
-// the panel, the last button closes it.
+// the panel. At the foot, one button has the panel fill the work area or go back beside the agent, the last closes it.
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { run, layout, shared, setShared, panes, focused } from "herdr";
 import { tokens, RADIUS, Icon, CornerCount } from "./ui.js";
-import { findNode, PANELS, closePanel } from "./status.js";
+import { findNode, PANELS, closePanel, panelFull, togglePanelFull } from "./status.js";
 import { panelChild } from "./commands.js";
 import { BROWSER, browserIn } from "./browser.js";
 import { WEB } from "./web.js";
@@ -49,6 +49,7 @@ export default class Activity {
   render() {
     const k = tokens();
     const active = findNode(layout(), "panel-body")?.active;
+    const full = panelFull(layout());
     const button = (item) => {
       const child = panelChild(item.name);
       const on = active === child;
@@ -80,6 +81,20 @@ export default class Activity {
       .bg(k.chrome)
       .children(ITEMS.filter((i) => present(i, layout())).map(button))
       .child(div().flex_1())
+      .child(
+        h_flex()
+          .id("act-full")
+          .w_full()
+          .h(36)
+          .items_center()
+          .justify_center()
+          .cursor_pointer()
+          .text_color(full ? k.foreground : k.mutedFg)
+          .hover((s) => s.text_color(k.foreground))
+          .tooltip(full ? "Back beside the agent  ⌃⌘0" : "Fill the work area  ⌃⌘0")
+          .on_click(() => togglePanelFull())
+          .child(Icon(full ? "minimize" : "maximize", { size: 16 })),
+      )
       .child(
         h_flex()
           .id("act-close")

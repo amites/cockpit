@@ -163,7 +163,7 @@
                     "px": 420
                   },
                   "min": 280,
-                  "max": 900,
+                  "max": 4000,
                   "radius": 10,
                   "border": {
                     "width": 1,

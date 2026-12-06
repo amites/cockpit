@@ -2,7 +2,8 @@
 // pull request), in any of the repositories it works in and on any branch there, commented line by line and sent as
 // one message (Submit review · N) to any agent working in that repository, a driven session among them, or a new agent;
 // or read as a guided walkthrough: the hunks grouped into steps in reading order, each explained, written by an agent
-// run headless in the background through the hub.
+// run headless in the background through the hub. Draft comments and the files marked viewed are kept per repository,
+// scope and branch until sent or cleared (drafts.js), and the comments copy as Markdown (y).
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState } from "gpui-base";
@@ -15,9 +16,15 @@ import { tokens, alpha, TEXT, RADIUS, Icon, Badge, Button, Kbd, Tabs, Empty, Toa
 import { Pills } from "./pills.js";
 import { where } from "./projects.js";
 import { DiffView } from "./diff.js";
+import { DRAFTS, VIEWED, draftKey, draftsOf, markdown, viewedOf, withDrafts, withViewed } from "./drafts.js";
 import { CHOICES, SUBJECT, agentsIn, isRow, menuItems, nameOf, newAgentRequest, plainError, recipient, recipientLabel } from "./sendto.js";
 import { layoutName } from "./screens.js";
 import { MOD } from "./mod.js";
+
+/** What a set of draft comments says, to tell whether the kept ones changed: where each is and its text, counting only
+ * the ones a store keeps (`draftsOf`), so both sides of a comparison read the same. */
+const signature = (comments) =>
+  JSON.stringify(comments.filter((c) => typeof c?.text === "string" && c.text.trim() && Number.isFinite(c.line)).map(({ path, line, old, text }) => [path, line, Boolean(old), text]));
 
 /** The shared key of the repos whose review started a new agent once already: the first one asks first. */
 const NEW_OK = "review.new-ok";
@@ -58,6 +65,12 @@ function shown() {
 export default class Review {
   /** A file of the diff opens beside the agent, in cockpit's editor; a large file's lines are read once asked for. */
   withOpen(diff) {
+    // A new diff reads its kept drafts and viewed files again once the repository and branch are known (`sync`).
+    this.keyed = null;
+    diff.onChange = () => this.persist();
+    diff.onViewed = (file, on) => {
+      if (this.keyed) setShared(VIEWED, withViewed(shared(VIEWED), this.keyed, diff.files(), file, on));
+    };
     diff.onOpen = (path) => this.repo && openCode(`${this.repo}/${path}`, { terminal: this.terminal ?? undefined });
     diff.onLoad = (path) => {
       this.loaded.add(path);
@@ -216,6 +229,7 @@ export default class Review {
             this.diff.set(m);
           }
           if (m?.walkthrough && this.model) this.model.walkthrough = m.walkthrough;
+          if (this.model?.files?.length) this.sync();
           // A walkthrough that finished over the same changes shows its step's hunks alone at once.
           if (this.model) this.applyStep();
           // A choice made before the repo was known is kept now that git named it.
@@ -291,7 +305,57 @@ export default class Review {
     return Boolean(this.branch) && this.model?.about?.checked_out === false;
   }
 
+  /** Where this diff's drafts are kept: the repository as git names it, the scope, and the branch shown. */
+  draftKey() {
+    return this.model?.files ? draftKey(this.reviewed(), this.scope, this.branch ?? this.model?.about?.branch ?? null) : null;
+  }
+
+  /** Puts back what was kept for the repository and branch now shown, at every read: its drafts when the key changes
+   * (another branch checked out keeps its own) or another copy of the view changed them, and the files still viewed. */
+  sync() {
+    const key = this.draftKey();
+    if (!key) return;
+    const kept = draftsOf(shared(DRAFTS), key);
+    if (key !== this.keyed || (!this.diff.composer && this.saved !== null && signature(kept) !== this.saved)) {
+      this.keyed = key;
+      this.saved = signature(kept);
+      this.diff.restore(kept);
+    }
+    this.diff.setViewed(viewedOf(shared(VIEWED), key, this.diff.files()));
+    this.badge();
+  }
+
+  /** Keeps every draft comment under its repository and branch, one whose line is gone for now too, when they changed
+   * since last kept: only sending or clearing lets one go. */
+  persist() {
+    if (!this.keyed) return;
+    const comments = this.diff.comments;
+    const json = signature(comments);
+    if (json === this.saved) return;
+    this.saved = json;
+    setShared(DRAFTS, withDrafts(shared(DRAFTS), this.keyed, comments));
+  }
+
+  /** Puts comments back into the review they came from: this one while it still shows that diff, else that review's
+   * kept drafts, so a Restore or an Undo after a switch never lands in another branch. */
+  putBack(diff, key, comments) {
+    if (diff === this.diff) {
+      diff.comments = [...diff.comments, ...comments.filter((c) => !diff.comments.includes(c))];
+      this.badge();
+    } else if (key) setShared(DRAFTS, withDrafts(shared(DRAFTS), key, [...draftsOf(shared(DRAFTS), key), ...comments]));
+  }
+
+  /** The comments as Markdown on the clipboard, to paste into a merge request or a note. */
+  copyComments(cx) {
+    const comments = this.diff.review();
+    if (!comments.length) return;
+    const about = this.model?.about ?? {};
+    cx.write_to_clipboard(markdown({ name: this.model?.name, branch: this.branch ?? about.branch, base: about.base, scope: this.scope, comments }));
+    this.toasts.push(cx, `Copied ${comments.length} comment${comments.length === 1 ? "" : "s"} as Markdown`, { kind: "success" });
+  }
+
   badge() {
+    this.persist();
     const n = this.diff.review().length;
     const value = n ? { count: n, tone: "info" } : null;
     if (JSON.stringify(shared("badge.review") ?? null) !== JSON.stringify(value)) setShared("badge.review", value);
@@ -365,11 +429,12 @@ export default class Review {
         }
         if (r.error) this.toasts.push(cx, plainError(r.error), { kind: "error" });
         else {
-          this.diff.comments = this.diff.comments.filter((c) => !sending.includes(c));
+          const diff = this.diff, key = this.keyed;
+          diff.comments = diff.comments.filter((c) => !sending.includes(c));
           const note = String(r.note || `Review sent to ${recipientLabel(to)}`);
           this.toasts.push(cx, `${note[0].toUpperCase()}${note.slice(1)}`, {
             kind: "success",
-            action: { label: "Restore comments", onClick: () => (this.diff.comments = [...this.diff.comments, ...sending]) },
+            action: { label: "Restore comments", onClick: () => this.putBack(diff, key, sending) },
           });
         }
       } catch (e) {
@@ -529,6 +594,7 @@ export default class Review {
       case "left": case "h": this.moveStep(-1); return true;
       case "right": case "l": this.moveStep(1); return true;
       case "r": this.next = 0; this.load(cx); return true;
+      case "y": this.copyComments(cx); return true;
     }
     return false;
   }
@@ -581,6 +647,7 @@ export default class Review {
         .child(div().truncate().text_size(TEXT.xs).text_color(k.mutedFg).child(facts || (this.repo ?? ""))))
       .when(Boolean(m?.files?.length), (e) => e.child(h_flex().gap(6).items_center().text_size(TEXT.xs).font_family("JetBrains Mono")
         .child(div().text_color(k.mutedFg).child(`${m.files.length} file${m.files.length === 1 ? "" : "s"}`))
+        .when(this.diff.viewed.size > 0, (e) => e.child(div().text_color(k.success).child(`${this.diff.viewed.size}/${m.files.length} viewed`)))
         .child(div().text_color(k.success).child(`+${m.added}`)).child(div().text_color(k.destructive).child(`−${m.removed}`))))
       .when(Boolean(this.loading), (e) => e.child(Spinner({ size: 12, color: k.mutedFg })))
       .child(Button("review-refresh", { icon: "refresh-cw", size: "icon-sm", variant: "ghost", tooltip: "Read again (r)", onClick: (_e, cx) => { this.next = 0; this.load(cx); } }));
@@ -612,18 +679,31 @@ export default class Review {
     const short = to.kind === "gone" ? `${cut(to.name, max - 6)} (gone)` : cut(who, max);
     const none = to.kind === "new" && !agentsIn(this.rows, this.here()).length;
     const hints = this.diff.composer ? [["⏎", "add"], ["esc", "cancel"]] : [["j/k", "line"], ["c", "comment"], ["e", "edit file"], ["s", "split"], ["w", "walkthrough"]];
+    // Marking viewed acts on the file the cursor is in.
+    const cursorFile = this.mode === "diff" && this.diff.cursor ? this.diff.files()[this.diff.cursor.f] ?? null : null;
+    const viewed = Boolean(cursorFile && this.diff.viewed.has(cursorFile.path));
     // Cockpit puts its keys on the buttons; Cockpit Chat keeps them in the tooltips alone.
     const chat = layoutName() === "cockpit-chat";
     const withKey = (text, key) => (chat ? `${text}  ${key}` : text);
     return h_flex().h(48).flex_none().px(12).gap(10).items_center().border_t_1().border_color(k.border)
-      .when(!narrow && !chat, (e) => e.children(hints.map(([key, what]) => h_flex().flex_none().gap(4).items_center().text_size(TEXT.xs).text_color(k.mutedFg).child(Kbd(key)).child(what))))
-      .child(div().flex_1())
+      .when(Boolean(cursorFile) && !this.diff.composer, (e) => e.child(Button("review-viewed", {
+        label: narrow ? undefined : viewed ? "Viewed" : "Mark viewed",
+        icon: viewed ? "square-check" : "square",
+        size: narrow ? "icon-sm" : "sm",
+        variant: viewed ? "secondary" : "outline",
+        tooltip: withKey(viewed ? `${cursorFile.path} is viewed: unmark it` : `Mark ${cursorFile.path} viewed and fold it`, "v"),
+        onClick: (_e, cx) => { this.diff.toggleViewed(this.diff.cursor.f); cx.notify(); },
+      })))
+      // The hints give way first: they clip before a button is pushed out of a crowded footer.
+      .child(h_flex().flex_1().min_w(0).gap(10).items_center().overflow_hidden()
+        .when(!narrow && !chat, (e) => e.children(hints.map(([key, what]) => h_flex().flex_none().gap(4).items_center().text_size(TEXT.xs).text_color(k.mutedFg).child(Kbd(key)).child(what)))))
       .when(n > 0, (e) => e.child(Button("review-clear", { label: "Clear", icon: narrow ? "trash" : undefined, size: narrow ? "icon-sm" : "sm", variant: "ghost", tooltip: narrow ? "Clear the comments" : undefined, onClick: (_e, cx) => {
-        const kept = this.diff.comments;
-        this.diff.comments = [];
-        this.toasts.push(cx, `${kept.length} comment${kept.length === 1 ? "" : "s"} cleared`, { action: { label: "Undo", onClick: () => (this.diff.comments = kept) } });
+        const diff = this.diff, key = this.keyed, kept = diff.comments;
+        diff.comments = [];
+        this.toasts.push(cx, `${kept.length} comment${kept.length === 1 ? "" : "s"} cleared`, { action: { label: "Undo", onClick: () => this.putBack(diff, key, kept) } });
         this.badge();
       } })))
+      .when(n > 0, (e) => e.child(Button("review-copy-comments", { label: narrow ? undefined : "Copy", icon: "copy", size: narrow ? "icon-sm" : "sm", variant: "ghost", kbd: chat || narrow ? undefined : "y", tooltip: withKey("Copy the comments as Markdown", "y"), onClick: (_e, cx) => this.copyComments(cx) })))
       .child(Button("review-to", {
         label: `To ${short}`,
         iconRight: "chevron-down",

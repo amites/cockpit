@@ -9,7 +9,7 @@ import { v_flex } from "gpui-base";
 import { run, layout, focused, shared, setShared, appHome } from "herdr";
 import * as hub from "./hub.js";
 import { tokens, TEXT, RADIUS, Icon, Button } from "./ui.js";
-import { openPanel, closePanel, panelOpen } from "./commands.js";
+import { openPanel, closePanel, panelOpen, panelFull } from "./commands.js";
 import { layoutName, nodeOf } from "./screens.js";
 
 /** The side panel's child that is the browser's slot, in both layouts. */
@@ -99,7 +99,7 @@ export function panelSteps({ terminal, last, showing, away, count, unseen = fals
 
 /** Opens the panel on the browser's slot, wide enough for a page. */
 export function openWeb(tree = layout()) {
-  if ((nodeOf("panel", tree)?.size?.px ?? 0) < WIDTH) run("layout.resize", { id: "panel", px: WIDTH });
+  if ((nodeOf("panel", tree)?.size?.px ?? 0) < WIDTH && !panelFull(tree)) run("layout.resize", { id: "panel", px: WIDTH });
   openPanel(WEB);
 }
 
