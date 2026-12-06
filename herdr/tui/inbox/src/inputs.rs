@@ -1,4 +1,4 @@
-//! What one rebuild reads: the documents the hub pushes, the muted repos and Claude's spend per ticket, read once and
+//! What one rebuild reads: the documents the hub pushes, the muted repos, the archived PRs and Claude's spend per ticket, read once and
 //! handed to the model, so the model itself never touches a file and tests can feed it fixtures.
 
 use std::collections::HashMap;
@@ -16,6 +16,9 @@ pub struct Inputs {
     pub ci: Value,
     pub brief: Option<Value>,
     pub muted: Vec<String>,
+    /// The archived PRs the code host still lists as open, each marked with the list it came from (`archive::FROM`);
+    /// `data` holds them no more.
+    pub archived: Vec<Value>,
     /// What each ticket cost, in US dollars, summed over the sessions that worked on it.
     pub costs: HashMap<String, f64>,
     /// The linked worktrees of the repos: {path, repo, branch, changes}.
@@ -96,8 +99,10 @@ impl Inputs {
     }
 
     fn with(data: Option<Value>, ci: Option<Value>, brief: Option<Value>, worktrees: Vec<Value>) -> Self {
+        let (data, archived) = crate::archive::split(data, &crate::archive::load());
         Self {
             data,
+            archived,
             ci: ci.unwrap_or_else(|| json!({"runs": []})),
             brief,
             muted: muted(),

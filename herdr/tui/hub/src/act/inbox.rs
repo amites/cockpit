@@ -1079,6 +1079,31 @@ pub fn set_muted(ctx: &mut Ctx, args: &[Value]) -> Res {
     Ok(())
 }
 
+/// Archives a PR by its https link, or brings it back (`cockpit_core::archived`); a file that is no list is never overwritten.
+pub fn set_archived(ctx: &mut Ctx, args: &[Value]) -> Res {
+    // The PR comes as its link, or as the PR itself when the hub has already read the link as one.
+    let pr = arg(args, 0)?;
+    let url = pr.get("url").and_then(Value::as_str).map_or_else(|| text(pr), str::to_string).trim().to_string();
+    let on = truthy(arg(args, 1)?);
+    if !url.starts_with("https://") {
+        return Err(format!("not a PR link: {url}"));
+    }
+    let path = cockpit_core::archived::path();
+    let mut archived = match files::load(&path) {
+        None => Vec::new(),
+        Some(kept) => cockpit_core::archived::parse(&kept).ok_or_else(|| format!("{} is not a list of links: fix or remove it", path.display()))?,
+    };
+    archived.retain(|u| u != &url);
+    if on {
+        archived.push(url.clone());
+    }
+    archived.sort();
+    archived.dedup();
+    files::write(&path, &json!(archived)).map_err(|e| e.to_string())?;
+    ctx.note(if on { "archived: it waits under Archived while it is open" } else { "back in the inbox" });
+    Ok(())
+}
+
 /// Hides today's brief; tomorrow's shows again.
 pub fn dismiss_brief(ctx: &mut Ctx, _: &[Value]) -> Res {
     let fields = serde_json::Map::from_iter([("dismissed".to_string(), json!(true))]);
