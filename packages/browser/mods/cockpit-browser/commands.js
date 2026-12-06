@@ -18,6 +18,7 @@ import { openMenu } from "./ui.js";
 import { undoToast } from "./agentsui.js";
 import { projectPanels } from "./projects.js";
 import { MOD } from "./mod.js";
+import { GROUP_SCREENS, GROUP_APPS, SELECTED, selection } from "./groups.js";
 
 /** The view that runs the window's commands in each layout: always shown there, and only once. */
 export const RUNNER = { cockpit: "status", "cockpit-chat": "chat-top" };
@@ -548,6 +549,20 @@ function setAside(cx, person, back, named = null, wait = null) {
   });
 }
 
+/** Shows a project group's screen for `app:id`: the pinned space that names it, else nothing. */
+async function openGroup(arg) {
+  const [app, ...rest] = String(arg).split(":");
+  const id = rest.join(":");
+  let pinned = null;
+  try {
+    pinned = await hub.pinnedConfig();
+  } catch {}
+  const found = Object.values(pinned?.groups ?? {}).find((g) => g.app === app && g.group === id);
+  if (!found) return;
+  setShared(SELECTED(app), selection(found));
+  show(GROUP_APPS[app]);
+}
+
 /** The window's commands in both layouts; a name ending in ":" takes the rest of the command as its argument. */
 const WINDOW = {
   palette: (_a, cx) => togglePalette(cx),
@@ -565,6 +580,8 @@ const WINDOW = {
   },
   // `go:work` is where you deal with an agent in either layout: the panes in one, the chat in the other.
   "go:": (child) => show(child === "work" ? screens().work : child),
+  // `group:<inbox|todo>:<group id>` shows that project group's inbox or to-do, as its pinned space in the sidebar does.
+  "group:": (arg, cx) => cx.spawn(async () => openGroup(arg)),
   // `via:<screen>|<command>`: that screen first, then the command to its view (the palette's chat entries).
   "via:": (arg, cx, ctx) => handOn(arg.slice(0, arg.indexOf("|")), arg.slice(arg.indexOf("|") + 1), cx, ctx.person),
   // The agent in front leaves what needs you until it asks something new; `dismiss:back[:<terminal>]` brings it back.
@@ -666,7 +683,7 @@ export function available(layout, c, { driven = false } = {}) {
 /** Puts `cockpit.app` back on a screen of the shown layout: one carried over from the other layout names none of its. */
 export function settle() {
   const s = screens();
-  const valid = (child) => s.list.some((x) => x.child === child);
+  const valid = (child) => GROUP_SCREENS.includes(child) || s.list.some((x) => x.child === child);
   if (valid(shared("cockpit.app"))) return;
   const shown = shownScreen();
   setShared("cockpit.app", valid(shown) ? shown : s.first);

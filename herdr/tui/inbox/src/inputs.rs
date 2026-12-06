@@ -60,7 +60,9 @@ pub fn group_inbox(groups: Option<&Value>, id: &str) -> Option<Value> {
     let list = |key: &str| group[key].as_array().cloned().map(Value::Array).unwrap_or_else(|| json!([]));
     let code = &group["fresh"]["code"];
     let name = group["name"].as_str().unwrap_or(id);
+    // The inbox's own version: the model reads no document written by another one.
     let mut doc = json!({
+        "version": crate::model::INBOX_VERSION,
         "direct": list("direct"), "team": [], "botRepos": [], "mine": list("mine"), "merged": list("merged"),
         "tickets": [], "errors": [], "group": {"id": id, "name": name},
     });
@@ -161,6 +163,9 @@ mod tests {
         assert_eq!(doc["hub"]["fresh"]["github"]["label"], "Acme");
         assert_eq!(doc["hub"]["fresh"]["github"]["error"], json!({"kind": "other", "message": "listMine: 401", "since": 900}));
         assert!(!doc.to_string().contains("\"number\":9"), "another group's rows never show");
+        // The model takes it as its own version's document, so the rows show.
+        let inputs = Inputs { data: Some(doc.clone()), ..Inputs::default() };
+        assert!(crate::model::usable(&inputs).is_some(), "a group's inbox must read as this version's: {doc}");
         let quiet = group_inbox(Some(&groups), "beta").unwrap();
         assert!(quiet["hub"].is_null());
         assert!(group_inbox(Some(&groups), "gone").is_none());

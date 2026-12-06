@@ -87,6 +87,9 @@ export default class Inbox {
     this.agents = null;
     this.status = "connecting";
     this.group = "feature";
+    // A project group's inbox (group-inbox.js) names its group here: the hub then builds the model from that group's rows.
+    this.source = null;
+    this.sourceName = null;
     this.sel = null;
     this.folds = new Map();
     this.unfolded = new Set();
@@ -138,7 +141,7 @@ export default class Inbox {
     this.sub?.stop();
     this.sub = following(
       cx,
-      { views: [{ name: "inbox", args: { group: this.group } }, { name: "agents", args: {} }], focus: "inbox" },
+      { views: [{ name: "inbox", args: this.source ? { group: this.group, source: this.source } : { group: this.group } }, { name: "agents", args: {} }], focus: this.source ? null : "inbox" },
       (m, cx) => {
         if (m.view === "inbox") this.take(m.value, cx);
         if (m.view === "agents") this.agents = m.value;
@@ -1443,7 +1446,7 @@ export default class Inbox {
       .child(
         PageHeader({
           icon: "inbox",
-          title: "Inbox",
+          title: this.source ? this.sourceName ?? this.source : "Inbox",
           description: m ? parts.join(" · ") || "Nothing waiting" : "Loading…",
           sources: m?.sources,
           view: this,
