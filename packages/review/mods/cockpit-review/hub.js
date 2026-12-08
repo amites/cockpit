@@ -107,6 +107,7 @@ function localFocus(target) {
   const focus = (globalThis.cockpitRemoteFocus ??= { targets: new Map(), listeners: new Set() });
   focus.targets.set(target.app, target);
   if (target.app === "show") {
+    // A view's key names no agent: the panel opens for the chat subject in front, whose panel it then is.
     run("cockpit.go:work");
     run("layout.select", { stack: "panel-body", child: "show" });
     run("layout.show", { id: "panel" });

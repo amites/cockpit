@@ -25,7 +25,7 @@ import { Started } from "./doctor.js";
 import { ChatStart } from "./chatstart.js";
 import { modelName, pickChips, modeOf, modeChoices, unaskedModes, asksLess, nextMode } from "./picks.js";
 import { statusMark } from "./chat-top.js";
-import { hint, keyText } from "./commands.js";
+import { hint, keyText, panelFollows } from "./commands.js";
 import { pasteImage, thumbnail, IMAGE_LINE } from "./paste.js";
 import { linkify, imagesIn, pathOf, fileAndLine, expand } from "./textlinks.js";
 import { openCode } from "./code.js";
@@ -417,6 +417,8 @@ export default class Chat {
         if (want !== this.target) this.watch(want, cx);
         // Whether it is a session cockpit drives comes with the agents view: its session is followed once that says so.
         else if (this.driven(want) !== this.watchedDriven) this.watch(want, cx, true);
+        // The side panel catches up with a subject the chat took while the other layout showed.
+        else panelFollows(this.target);
         this.inFrontNow(cx);
         this.asked(cx);
         this.keepBox();
@@ -861,6 +863,8 @@ export default class Chat {
       if (subject !== this.target) this.subagent = null;
     }
     this.target = subject;
+    // The side panel is the subject's too: the one before keeps its own, the start box counting as a subject.
+    panelFollows(subject);
     // The blank subject is a start box of its own, with no agent to follow until it starts one.
     if (subject === BLANK) {
       setShared(CHAT_SUBJECT, null);
