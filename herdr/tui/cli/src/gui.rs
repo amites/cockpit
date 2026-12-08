@@ -330,7 +330,10 @@ fn watch(from: &Path, home: &Path) {
             };
             if path.is_file() {
                 let _ = std::fs::create_dir_all(to.parent().unwrap_or(home));
-                if std::fs::copy(&path, &to).is_ok() {
+                // A layout keeps the configured panels, and a mod that comes or goes changes which of them it can have.
+                let blocks = panel_blocks(&installable(&files::config(), from, home).0);
+                let copied = if is_layout(rel) { write_layout(&path, &to, &blocks).is_ok() } else { std::fs::copy(&path, &to).is_ok() };
+                if copied {
                     println!("copied {}", rel.display());
                 }
             } else if !path.exists() {
@@ -340,8 +343,140 @@ fn watch(from: &Path, home: &Path) {
     }
 }
 
+/// Whether a path under the app folder is one of the layouts.
+fn is_layout(rel: &Path) -> bool {
+    rel.starts_with("layouts") && rel.components().count() == 2 && rel.extension().is_some_and(|e| e == "json")
+}
+
+/// The ids of every node of the layouts: what an extra panel's id must not take.
+fn layout_ids(from: &Path) -> Vec<String> {
+    fn walk(node: &Value, out: &mut Vec<String>) {
+        if let Some(id) = node["id"].as_str() {
+            out.push(id.to_string());
+        }
+        node["children"].as_array().into_iter().flatten().for_each(|c| walk(c, out));
+    }
+    let mut ids = Vec::new();
+    for entry in std::fs::read_dir(from.join("layouts")).into_iter().flatten().flatten() {
+        if entry.path().extension().is_some_and(|e| e == "json") {
+            files::load(&entry.path()).iter().for_each(|layout| walk(layout, &mut ids));
+        }
+    }
+    ids
+}
+
+/// A lowercase word: letters and digits, with single dashes inside.
+fn is_word(s: &str) -> bool {
+    !s.is_empty()
+        && !s.starts_with('-')
+        && !s.ends_with('-')
+        && !s.contains("--")
+        && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// The icon an extra panel takes when it names none.
+const PANEL_ICON: &str = "app-window";
+
+/// The extra side panels `app.panels` of the config lists (`{id, mod, icon, label, props?, key?}`) that are well formed,
+/// each with its icon and label filled in, and a line for each entry that is not. An id must be a word no node of the
+/// layouts has, an icon one of the mod's own, `props` an object and `key` a string.
+pub fn panels(config: &Value, from: &Path) -> (Vec<Value>, Vec<String>) {
+    let mut taken = layout_ids(from);
+    let (mut valid, mut problems) = (Vec::new(), Vec::new());
+    let list = &config["app"]["panels"];
+    if list.is_null() {
+        return (valid, problems);
+    }
+    let Some(list) = list.as_array() else { return (valid, vec!["app.panels is not a list".into()]) };
+    for (i, entry) in list.iter().enumerate() {
+        let id = entry["id"].as_str().unwrap_or_default();
+        let name = if id.is_empty() { format!("app.panels[{i}]") } else { format!("panel {id}") };
+        let icon = entry["icon"].as_str().unwrap_or(PANEL_ICON);
+        let reason = if !is_word(id) {
+            Some("its id is not a word of lowercase letters, digits and dashes".to_string())
+        } else if taken.iter().any(|t| t == id) {
+            Some("its id is taken by the layout or by another panel".to_string())
+        } else if !entry["mod"].as_str().is_some_and(is_word) {
+            Some("it names no mod".to_string())
+        } else if !is_word(icon) || !from.join("mods/cockpit/icons").join(format!("{icon}.svg")).is_file() {
+            Some(format!("{icon} is not one of cockpit's icons"))
+        } else if !entry["label"].is_null() && !entry["label"].as_str().is_some_and(|l| !l.trim().is_empty()) {
+            Some("its label is not text".to_string())
+        } else if !entry["props"].is_null() && !entry["props"].is_object() {
+            Some("its props are not an object".to_string())
+        } else if !entry["key"].is_null() && !entry["key"].is_string() {
+            Some("its key is not text".to_string())
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            problems.push(format!("{name} is skipped: {reason}"));
+            continue;
+        }
+        taken.push(id.to_string());
+        let mut panel = json!({"id": id, "mod": entry["mod"], "icon": icon, "label": entry["label"].as_str().map_or(id, str::trim)});
+        for key in ["props", "key"] {
+            if !entry[key].is_null() {
+                panel[key] = entry[key].clone();
+            }
+        }
+        valid.push(panel);
+    }
+    (valid, problems)
+}
+
+/// The panels of the config that can be installed, those whose mod is in the Herdr app's mods folder, and a line for each
+/// that cannot.
+fn installable(config: &Value, from: &Path, home: &Path) -> (Vec<Value>, Vec<String>) {
+    let (valid, mut lines) = panels(config, from);
+    let mut have = Vec::new();
+    for panel in valid {
+        let name = panel["mod"].as_str().unwrap_or_default();
+        if home.join("mods").join(name).is_dir() {
+            have.push(panel);
+        } else {
+            lines.push(format!("panel {} is skipped: no mod {name} in {}", panel["id"].as_str().unwrap_or_default(), home.join("mods").display()));
+        }
+    }
+    (have, lines)
+}
+
+/// The blocks that go into a layout's `panel-body` stack, one per panel.
+fn panel_blocks(panels: &[Value]) -> Vec<Value> {
+    let block = |p: &Value| {
+        let mut content = json!({"mod": p["mod"]});
+        if !p["props"].is_null() {
+            content["props"] = p["props"].clone();
+        }
+        json!({"id": p["id"], "type": "block", "content": content})
+    };
+    panels.iter().map(block).collect()
+}
+
+/// Adds blocks to the end of the `panel-body` stack under a node; false when there is none.
+fn add_blocks(node: &mut Value, blocks: &[Value]) -> bool {
+    if node["id"] == "panel-body"
+        && let Some(children) = node["children"].as_array_mut()
+    {
+        children.extend(blocks.iter().cloned());
+        return true;
+    }
+    node["children"].as_array_mut().is_some_and(|children| children.iter_mut().any(|c| add_blocks(c, blocks)))
+}
+
+/// A layout written to its place with the blocks in its panel stack; a copy as it is when there are none.
+fn write_layout(from: &Path, to: &Path, blocks: &[Value]) -> std::io::Result<()> {
+    let mut layout = if blocks.is_empty() { None } else { files::load(from) };
+    if !layout.as_mut().is_some_and(|l| add_blocks(l, blocks)) {
+        return std::fs::copy(from, to).map(|_| ());
+    }
+    // Never written through a link: that would edit the checkout.
+    remove(to)?;
+    files::write(to, &layout.unwrap_or_default())
+}
+
 /// The checkout's app/ folder beside the herdr plugin folder, else the one the release packs beside this binary.
-fn source() -> PathBuf {
+pub fn source() -> PathBuf {
     // Through the ~/.config/cockpit/herdr link, the checkout's app/ is beside the folder the link names.
     let herdr = files::herdr_dir();
     let herdr = std::fs::canonicalize(&herdr).unwrap_or(herdr);
@@ -403,11 +538,11 @@ fn install_env(vars: impl Iterator<Item = (String, String)>) -> Map<String, Valu
 }
 
 pub fn install(from: &Path, home: &Path, link: bool) -> Result<Vec<String>, String> {
-    install_with(from, home, link, &platform::shell())
+    install_with(from, home, link, &platform::shell(), &files::config())
 }
 
-/// `install` with the shell whose folder holds the unix tools the mod runs on Windows.
-fn install_with(from: &Path, home: &Path, link: bool, shell: &Path) -> Result<Vec<String>, String> {
+/// `install` with the shell whose folder holds the unix tools the mod runs on Windows, and the config its panels come from.
+fn install_with(from: &Path, home: &Path, link: bool, shell: &Path, config: &Value) -> Result<Vec<String>, String> {
     if !from.join("mods/cockpit/main.js").exists() {
         return Err(format!("no cockpit mod in {}: pass --from <the checkout's app folder>", from.display()));
     }
@@ -423,8 +558,15 @@ fn install_with(from: &Path, home: &Path, link: bool, shell: &Path) -> Result<Ve
     };
     let mut layouts = Vec::new();
     tree(&from.join("layouts"), Path::new(""), &mut layouts);
+    // The extra panels go into the layouts as written, so each install holds exactly the configured ones.
+    let (extra, skipped_panels) = installable(config, from, home);
+    let blocks = panel_blocks(&extra);
     for rel in &layouts {
-        place(&from.join("layouts").join(rel), &home.join("layouts").join(rel), link).map_err(err)?;
+        let (source, to) = (from.join("layouts").join(rel), home.join("layouts").join(rel));
+        place(&source, &to, link).map_err(err)?;
+        if !blocks.is_empty() && is_layout(&Path::new("layouts").join(rel)) {
+            write_layout(&source, &to, &blocks).map_err(err)?;
+        }
     }
     // A layout's own theme is the person's to edit afterwards, so one already there is left alone.
     let mut themes = Vec::new();
@@ -464,11 +606,15 @@ fn install_with(from: &Path, home: &Path, link: bool, shell: &Path) -> Result<Ve
     ));
     let exe = std::env::current_exe().map_err(err)?;
     let env = install_env(std::env::vars());
-    let mut info = json!({"bin": exe, "cache": files::cache(), "home": files::home(), "version": env!("CARGO_PKG_VERSION"), "env": env});
+    let mut info = json!({"bin": exe, "cache": files::cache(), "home": files::home(), "version": env!("CARGO_PKG_VERSION"), "env": env, "panels": extra});
     if let Some(unixbin) = &unixbin {
         info["unixbin"] = json!(unixbin);
     }
     files::write(&home.join("cockpit.json"), &info).map_err(err)?;
+    for panel in &extra {
+        lines.push(format!("added the panel {} ({}) to the side panel", panel["id"].as_str().unwrap_or_default(), panel["mod"].as_str().unwrap_or_default()));
+    }
+    lines.extend(skipped_panels);
     let (keys, skipped) = merge_keys(&files::load(&home.join("keys.json")).unwrap_or(json!({})), &files::load(&from.join("keys.json")).unwrap_or(json!({})));
     files::write(&home.join("keys.json"), &keys).map_err(err)?;
     for (section, key, theirs) in skipped {
@@ -613,9 +759,110 @@ mod tests {
         #[cfg(windows)]
         {
             let fresh = tempfile::tempdir().unwrap();
-            let failed = install_with(from.path(), fresh.path(), false, &fresh.path().join("nosh/sh.exe"));
+            let failed = install_with(from.path(), fresh.path(), false, &fresh.path().join("nosh/sh.exe"), &Value::Null);
             assert!(failed.unwrap_err().contains("no env.exe"));
             assert_eq!(std::fs::read_dir(fresh.path()).unwrap().count(), 0, "a failed install leaves the home untouched");
         }
+    }
+
+    /// A checkout with the cockpit mod, its icons and two layouts that have a panel stack, and an empty Herdr home.
+    fn checkout() -> (tempfile::TempDir, tempfile::TempDir) {
+        let (from, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let layout = r#"{"id":"root","children":[{"id":"panel","children":[{"id":"panel-body","type":"stack","active":"show","children":[{"id":"show","type":"block","content":{"mod":"cockpit"}}]}]}]}"#;
+        for (path, text) in [
+            ("mods/cockpit/main.js", "x"),
+            ("mods/cockpit/icons/history.svg", "<svg/>"),
+            ("mods/cockpit/icons/app-window.svg", "<svg/>"),
+            ("layouts/cockpit.json", layout),
+            ("layouts/cockpit-chat.json", layout),
+        ] {
+            let p = from.path().join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        (from, home)
+    }
+
+    fn body_ids(home: &Path, layout: &str) -> Vec<String> {
+        let tree = files::load(&home.join("layouts").join(layout)).unwrap();
+        let body = &tree["children"][0]["children"][0];
+        body["children"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap().to_string()).collect()
+    }
+
+    fn sessions() -> Value {
+        json!({"app": {"panels": [{"id": "sessions", "mod": "sessions", "icon": "history", "label": "Sessions", "props": {"view": "list"}, "key": "ctrl-cmd-7"}]}})
+    }
+
+    #[test]
+    fn a_configured_panel_is_added_to_both_layouts_and_written_to_cockpit_json() {
+        let (from, home) = checkout();
+        std::fs::create_dir_all(home.path().join("mods/sessions")).unwrap();
+        let lines = install_with(from.path(), home.path(), false, Path::new("sh"), &sessions()).unwrap();
+        assert!(lines.iter().any(|l| l == "added the panel sessions (sessions) to the side panel"), "{lines:?}");
+        for layout in ["cockpit.json", "cockpit-chat.json"] {
+            assert_eq!(body_ids(home.path(), layout), ["show", "sessions"]);
+        }
+        let tree = files::load(&home.path().join("layouts/cockpit.json")).unwrap();
+        assert_eq!(
+            tree["children"][0]["children"][0]["children"][1],
+            json!({"id": "sessions", "type": "block", "content": {"mod": "sessions", "props": {"view": "list"}}})
+        );
+        let info = files::load(&home.path().join("cockpit.json")).unwrap();
+        assert_eq!(info["panels"][0]["label"], "Sessions");
+        assert_eq!(info["panels"][0]["icon"], "history");
+        assert_eq!(info["panels"][0]["key"], "ctrl-cmd-7");
+    }
+
+    #[test]
+    fn installing_again_adds_nothing_twice_and_a_removed_entry_is_gone() {
+        let (from, home) = checkout();
+        std::fs::create_dir_all(home.path().join("mods/sessions")).unwrap();
+        for link in [false, true, false] {
+            install_with(from.path(), home.path(), link, Path::new("sh"), &sessions()).unwrap();
+            assert_eq!(body_ids(home.path(), "cockpit.json"), ["show", "sessions"]);
+        }
+        assert_eq!(
+            std::fs::read_to_string(from.path().join("layouts/cockpit.json")).unwrap().matches("sessions").count(),
+            0,
+            "the checkout's layout is never written"
+        );
+        install_with(from.path(), home.path(), true, Path::new("sh"), &json!({})).unwrap();
+        assert_eq!(body_ids(home.path(), "cockpit.json"), ["show"]);
+        assert_eq!(body_ids(home.path(), "cockpit-chat.json"), ["show"]);
+        assert_eq!(files::load(&home.path().join("cockpit.json")).unwrap()["panels"], json!([]));
+    }
+
+    #[test]
+    fn a_panel_whose_mod_is_missing_is_skipped_and_said() {
+        let (from, home) = checkout();
+        let lines = install_with(from.path(), home.path(), false, Path::new("sh"), &sessions()).unwrap();
+        assert_eq!(body_ids(home.path(), "cockpit.json"), ["show"]);
+        assert!(lines.iter().any(|l| l.starts_with("panel sessions is skipped: no mod sessions in")), "{lines:?}");
+        assert_eq!(files::load(&home.path().join("cockpit.json")).unwrap()["panels"], json!([]));
+    }
+
+    #[test]
+    fn invalid_panels_are_skipped_each_with_its_reason() {
+        let (from, _home) = checkout();
+        let config = json!({"app": {"panels": [
+            {"id": "Bad Id", "mod": "m"},
+            {"id": "show", "mod": "m"},
+            {"id": "panel", "mod": "m"},
+            {"id": "a", "mod": "m", "icon": "nope"},
+            {"id": "b"},
+            {"id": "c", "mod": "m", "props": []},
+            {"id": "d", "mod": "m", "key": 7},
+            {"id": "ok", "mod": "m"},
+            {"id": "ok", "mod": "m"},
+            "text"
+        ]}});
+        let (valid, problems) = panels(&config, from.path());
+        assert_eq!(valid.len(), 1);
+        assert_eq!((valid[0]["id"].as_str(), valid[0]["icon"].as_str(), valid[0]["label"].as_str()), (Some("ok"), Some("app-window"), Some("ok")));
+        assert_eq!(problems.len(), 9, "{problems:?}");
+        assert!(problems.iter().any(|p| p.contains("panel a is skipped: nope is not one of cockpit's icons")));
+        assert!(problems.iter().any(|p| p.contains("panel show is skipped: its id is taken")));
+        assert!(problems.iter().any(|p| p.contains("app.panels[9]")));
+        assert_eq!(panels(&json!({"app": {"panels": "x"}}), from.path()).1, ["app.panels is not a list"]);
     }
 }
