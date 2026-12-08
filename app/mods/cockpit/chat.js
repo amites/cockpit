@@ -938,6 +938,11 @@ export default class Chat {
     return this.value?.agent?.terminal ?? (this.driven(t) || t.startsWith("app:") ? t : `app:${t}`);
   }
 
+  /** The folder the chat's agent works in, which relative paths in the conversation are read against. */
+  folder() {
+    return this.session()?.cwd || this.value?.session?.cwd || this.value?.agent?.cwd || null;
+  }
+
   /**
    * The session cockpit drives, when it is the subject. Its words arrive as protocol events rather than from a
    * transcript, so they are already in the shape the chat draws.
@@ -2192,7 +2197,7 @@ export default class Chat {
             .bg(k.muted)
             .text_size(TEXT.base)
             .text_color(k.foreground)
-            .child(TextView.markdown(`chat-s${row.slot}`, linkify(text)).selectable(true).text_size(TEXT.base).on_link_click((url) => this.openLink(url))),
+            .child(TextView.markdown(`chat-s${row.slot}`, linkify(text, { cwd: this.folder() })).selectable(true).text_size(TEXT.base).on_link_click((url) => this.openLink(url))),
         ))
         // Sent to a session cockpit drives, not yet replayed by it.
         .when(Boolean(row.pending), (e) => e.child(h_flex().gap(5).items_center().text_size(TEXT.xs).text_color(k.dim).child(Spinner({ size: 10, color: k.dim })).child(div().child("Sending…")))),
@@ -2203,7 +2208,7 @@ export default class Chat {
     const parts = segments(row.text).map((s, i) =>
       s.code
         ? this.codeBox(`chat-s${row.slot}-c${i}`, s, k)
-        : TextView.markdown(`chat-s${row.slot}-t${i}`, linkify(s.text)).selectable(true).text_size(TEXT.base).on_link_click((url) => this.openLink(url)),
+        : TextView.markdown(`chat-s${row.slot}-t${i}`, linkify(s.text, { cwd: this.folder() })).selectable(true).text_size(TEXT.base).on_link_click((url) => this.openLink(url)),
     );
     // The images it names show as themselves under its words, each opened full size with a click.
     const pics = imagesIn(row.text, home()).filter((p) => this.thumbs.get(p) !== false);
@@ -2228,9 +2233,14 @@ export default class Chat {
     if (!path) return openUrl(url);
     const { file, line } = fileAndLine(expand(path, home()));
     if (IMAGE_LINE.test(file)) return openUrl(file);
-    exec("test", ["-d", file])
-      .then((r) => (r?.code === 0 ? openUrl(file) : openCode(file, { line: line ?? undefined })))
-      .catch(() => openCode(file, { line: line ?? undefined }));
+    // A path that names nothing (a relative one read against the wrong folder, a file since deleted) opens nothing.
+    // Where `test` cannot run (Windows), the file is taken to be there and opened as before.
+    const check = (flag) => exec("test", [flag, file]).then((r) => r?.code === 0, () => null);
+    (async () => {
+      if ((await check("-e")) === false) return;
+      if (await check("-d")) return openUrl(file);
+      openCode(file, { line: line ?? undefined });
+    })();
   }
 
   /**
