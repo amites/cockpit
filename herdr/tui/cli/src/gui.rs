@@ -316,12 +316,25 @@ fn watch(from: &Path, home: &Path) {
     if watcher.watch(from, RecursiveMode::Recursive).is_err() {
         fail("cockpit app install --watch: cannot watch the checkout");
     }
+    // The panels follow the config's `app.panels` and the mods folders, which are outside the checkout.
+    let mods = home.join("mods");
+    for (dir, mode) in [(files::config_dir(), RecursiveMode::NonRecursive), (mods.clone(), RecursiveMode::NonRecursive)] {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = watcher.watch(&dir, mode);
+    }
     println!("watching {}", from.display());
     while let Ok(first) = rx.recv() {
         std::thread::sleep(Duration::from_millis(150));
         let mut paths: Vec<PathBuf> = std::iter::once(first).chain(rx.try_iter()).collect();
         paths.sort();
         paths.dedup();
+        if paths.iter().any(|p| !p.starts_with(from) && (p.parent() == Some(mods.as_path()) || p.file_name().is_some_and(|n| n == "config.json"))) {
+            match refresh_panels(from, home, &files::config()) {
+                Ok(true) => println!("updated the extra panels"),
+                Ok(false) => {}
+                Err(e) => println!("cannot update the extra panels: {e}"),
+            }
+        }
         for path in paths {
             let Ok(rel) = path.strip_prefix(from) else { continue };
             let to = match rel.iter().next().and_then(|c| c.to_str()) {
@@ -341,6 +354,26 @@ fn watch(from: &Path, home: &Path) {
             }
         }
     }
+}
+
+/// Puts the configured panels into the installed layouts and cockpit.json again, from the checkout's own layouts; true
+/// when cockpit.json's list changed.
+fn refresh_panels(from: &Path, home: &Path, config: &Value) -> Result<bool, String> {
+    let (extra, _) = installable(config, from, home);
+    let blocks = panel_blocks(&extra);
+    let mut layouts = Vec::new();
+    tree(&from.join("layouts"), Path::new(""), &mut layouts);
+    for rel in layouts.iter().filter(|r| is_layout(&Path::new("layouts").join(r))) {
+        write_layout(&from.join("layouts").join(rel), &home.join("layouts").join(rel), &blocks).map_err(|e| e.to_string())?;
+    }
+    let path = home.join("cockpit.json");
+    let Some(mut info) = files::load(&path) else { return Ok(false) };
+    if info["panels"] == json!(extra) {
+        return Ok(false);
+    }
+    info["panels"] = json!(extra);
+    files::write(&path, &info).map_err(|e| e.to_string())?;
+    Ok(true)
 }
 
 /// Whether a path under the app folder is one of the layouts.
@@ -432,10 +465,15 @@ fn installable(config: &Value, from: &Path, home: &Path) -> (Vec<Value>, Vec<Str
     let mut have = Vec::new();
     for panel in valid {
         let name = panel["mod"].as_str().unwrap_or_default();
-        if home.join("mods").join(name).is_dir() {
+        let dir = home.join("mods").join(name);
+        if dir.join("mod.json").is_file() && dir.join("main.js").is_file() {
             have.push(panel);
         } else {
-            lines.push(format!("panel {} is skipped: no mod {name} in {}", panel["id"].as_str().unwrap_or_default(), home.join("mods").display()));
+            lines.push(format!(
+                "panel {} is skipped: no mod {name} (mod.json and main.js) in {}",
+                panel["id"].as_str().unwrap_or_default(),
+                home.join("mods").display()
+            ));
         }
     }
     (have, lines)
@@ -783,6 +821,14 @@ mod tests {
         (from, home)
     }
 
+    /// A Herdr home with the sessions mod in it.
+    fn add_mod(home: &Path) {
+        std::fs::create_dir_all(home.join("mods/sessions")).unwrap();
+        for f in ["mod.json", "main.js"] {
+            std::fs::write(home.join("mods/sessions").join(f), "x").unwrap();
+        }
+    }
+
     fn body_ids(home: &Path, layout: &str) -> Vec<String> {
         let tree = files::load(&home.join("layouts").join(layout)).unwrap();
         let body = &tree["children"][0]["children"][0];
@@ -796,7 +842,7 @@ mod tests {
     #[test]
     fn a_configured_panel_is_added_to_both_layouts_and_written_to_cockpit_json() {
         let (from, home) = checkout();
-        std::fs::create_dir_all(home.path().join("mods/sessions")).unwrap();
+        add_mod(home.path());
         let lines = install_with(from.path(), home.path(), false, Path::new("sh"), &sessions()).unwrap();
         assert!(lines.iter().any(|l| l == "added the panel sessions (sessions) to the side panel"), "{lines:?}");
         for layout in ["cockpit.json", "cockpit-chat.json"] {
@@ -816,7 +862,7 @@ mod tests {
     #[test]
     fn installing_again_adds_nothing_twice_and_a_removed_entry_is_gone() {
         let (from, home) = checkout();
-        std::fs::create_dir_all(home.path().join("mods/sessions")).unwrap();
+        add_mod(home.path());
         for link in [false, true, false] {
             install_with(from.path(), home.path(), link, Path::new("sh"), &sessions()).unwrap();
             assert_eq!(body_ids(home.path(), "cockpit.json"), ["show", "sessions"]);
@@ -837,7 +883,7 @@ mod tests {
         let (from, home) = checkout();
         let lines = install_with(from.path(), home.path(), false, Path::new("sh"), &sessions()).unwrap();
         assert_eq!(body_ids(home.path(), "cockpit.json"), ["show"]);
-        assert!(lines.iter().any(|l| l.starts_with("panel sessions is skipped: no mod sessions in")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.starts_with("panel sessions is skipped: no mod sessions")), "{lines:?}");
         assert_eq!(files::load(&home.path().join("cockpit.json")).unwrap()["panels"], json!([]));
     }
 
@@ -864,5 +910,36 @@ mod tests {
         assert!(problems.iter().any(|p| p.contains("panel show is skipped: its id is taken")));
         assert!(problems.iter().any(|p| p.contains("app.panels[9]")));
         assert_eq!(panels(&json!({"app": {"panels": "x"}}), from.path()).1, ["app.panels is not a list"]);
+    }
+
+    #[test]
+    fn a_mod_without_its_files_is_not_installable_and_a_refresh_follows_the_config() {
+        let (from, home) = checkout();
+        let mods = home.path().join("mods/sessions");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(mods.join("mod.json"), "{}").unwrap();
+        let lines = install_with(from.path(), home.path(), false, Path::new("sh"), &sessions()).unwrap();
+        assert!(lines.iter().any(|l| l.starts_with("panel sessions is skipped")), "no main.js: {lines:?}");
+        assert_eq!(body_ids(home.path(), "cockpit.json"), ["show"]);
+        std::fs::write(mods.join("main.js"), "x").unwrap();
+        assert_eq!(installable(&sessions(), from.path(), home.path()).0.len(), 1);
+    }
+
+    #[test]
+    fn a_refresh_puts_the_panels_back_into_the_layouts_and_cockpit_json() {
+        let (from, home) = checkout();
+        let mods = home.path().join("mods/sessions");
+        std::fs::create_dir_all(&mods).unwrap();
+        install_with(from.path(), home.path(), false, Path::new("sh"), &json!({})).unwrap();
+        for f in ["mod.json", "main.js"] {
+            std::fs::write(mods.join(f), "x").unwrap();
+        }
+        assert!(refresh_panels(from.path(), home.path(), &sessions()).unwrap());
+        assert_eq!(body_ids(home.path(), "cockpit.json"), ["show", "sessions"]);
+        assert_eq!(body_ids(home.path(), "cockpit-chat.json"), ["show", "sessions"]);
+        assert_eq!(files::load(&home.path().join("cockpit.json")).unwrap()["panels"][0]["id"], "sessions");
+        assert!(!refresh_panels(from.path(), home.path(), &sessions()).unwrap(), "nothing changed the second time");
+        assert!(refresh_panels(from.path(), home.path(), &json!({})).unwrap());
+        assert_eq!(body_ids(home.path(), "cockpit.json"), ["show"]);
     }
 }

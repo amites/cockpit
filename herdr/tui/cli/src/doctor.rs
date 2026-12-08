@@ -566,7 +566,19 @@ impl Doctor {
         for problem in &problems {
             warn("install.panels", &format!("{problem} → fix app.panels in config.json, then cockpit app install"));
         }
-        if problems.is_empty() {
+        let mods = cockpit_core::frontend::app_home().join("mods");
+        let broken: Vec<_> = valid
+            .iter()
+            .filter_map(|p| p["mod"].as_str())
+            .filter(|m| !(mods.join(m).join("mod.json").is_file() && mods.join(m).join("main.js").is_file()))
+            .collect();
+        for name in &broken {
+            warn(
+                "install.panels",
+                &format!("the mod {name} of a panel has no mod.json and main.js in {} → install the mod, then cockpit app install", mods.display()),
+            );
+        }
+        if problems.is_empty() && broken.is_empty() {
             ok("install.panels", &format!("{} extra side panels in app.panels", valid.len()));
         }
     }

@@ -30,3 +30,6 @@ export async function readExtras() {
   setShared(EXTRA, list);
   return true;
 }
+
+/** `workspace.panels` without the ids that were extra panels (`before`) and no longer are (`now`). */
+export const withoutGone = (panels, before, now) => (Array.isArray(panels) ? panels.filter((p) => !before.includes(p) || now.includes(p)) : panels);

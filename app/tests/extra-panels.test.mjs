@@ -24,7 +24,7 @@ async function load({ install = null } = {}) {
   await mod.evaluate();
   const plain = (f) => (...a) => JSON.parse(JSON.stringify(f(...a) ?? null));
   const ns = mod.namespace;
-  return { readExtras: ns.readExtras, extraPanels: plain(ns.extraPanels), extraItems: plain(ns.extraItems), cleanExtras: ns.cleanExtras };
+  return { readExtras: ns.readExtras, extraPanels: plain(ns.extraPanels), extraItems: plain(ns.extraItems), cleanExtras: ns.cleanExtras, withoutGone: plain(ns.withoutGone) };
 }
 
 const sessions = { id: "sessions", mod: "sessions", icon: "history", label: "Sessions", key: "⌃⌘7" };
@@ -47,4 +47,10 @@ test("the activity bar shows only the panels the shown layout has a node for, af
   const x = await load();
   const items = x.extraItems(x.cleanExtras([sessions, { id: "gone", mod: "gone", icon: "layers" }]), (id) => id === "sessions");
   assert.deepEqual(items, [{ name: "sessions", icon: "history", label: "Sessions", key: "⌃⌘7" }]);
+});
+
+test("a panel taken out of the config leaves workspace.panels, and nothing else does", async () => {
+  const x = await load();
+  assert.deepEqual(x.withoutGone(["files", "sessions", "kept"], ["sessions", "kept"], ["kept"]), ["files", "kept"]);
+  assert.deepEqual(x.withoutGone(["files"], [], []), ["files"]);
 });

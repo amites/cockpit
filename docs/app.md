@@ -351,7 +351,7 @@ bar); floating on the root, the `queue` drawer (right edge, 44px peek, shown onl
   the installed list as `panels` into cockpit.json, from where the activity bar reads it (every 5 s) and shows each tab after
   its own, only where the shown layout has the node, with its `badge.<id>` and the same select; each id joins
   `workspace.panels`. The layouts are written as real files (never through a link into the checkout), so installing again
-  adds nothing twice and a removed entry is gone; `--watch` merges the panels into a layout it copies. `cockpit.panel:<id>`
+  adds nothing twice and a removed entry is gone (its id leaves `workspace.panels` too). A mod counts as installed with its `mod.json` and `main.js`; doctor warns about one without. `--watch` merges the panels into a layout it copies, and again when config.json or a folder of the home's `mods/` changes. `cockpit.panel:<id>`
   and `togglePanelFull` work for them as for the built-in ones.
 - **Prompt queue** (`queue.js`, hub doc `queue`, view and actions `queue` from `cli/src/queue.rs`): the view is
   `{queues: {handle: [{id, text, at}]}, paused: {handle: {why, at}}, asleep: {handle: true}, drain, count}`, `asleep`

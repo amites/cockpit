@@ -12,7 +12,7 @@ import { findNode, PANELS, closePanel, panelFull, togglePanelFull } from "./stat
 import { panelChild } from "./commands.js";
 import { BROWSER, browserIn } from "./browser.js";
 import { WEB } from "./web.js";
-import { extraPanels, extraItems, readExtras } from "./extras.js";
+import { extraPanels, extraItems, readExtras, withoutGone } from "./extras.js";
 
 const ITEMS = [
   { name: "show", icon: "layers", label: "Documents", key: "⌃⌘1" },
@@ -32,20 +32,37 @@ function present(item, tree) {
   return true;
 }
 
+/** How often the extra panels are read again, in ms. */
+const READ_MS = 5000;
+
 export default class Activity {
   init(_props, cx) {
     this.keep();
-    // The extra panels come from cockpit.json, read again so an install reaches a window that stays open.
-    const read = (cx) =>
-      cx.spawn(async (cx) => {
-        if (!(await readExtras().catch(() => false))) return;
-        this.keep();
-        cx.notify();
-      });
-    if (cx) {
-      read(cx);
-      cx.timer.every(5000, read);
-    }
+    this.look(cx);
+  }
+
+  /** The copy's clock: the extra panels are read again every few seconds, so an install reaches a window that stays open. */
+  tick(cx, now) {
+    if (now - (this.read ?? 0) >= READ_MS) this.look(cx);
+  }
+
+  /** Reads the extra panels from cockpit.json; a change redraws, and the ids that went leave `workspace.panels`. */
+  look(cx) {
+    this.read = Date.now();
+    const before = extraPanels().map((p) => p.id);
+    cx.spawn(async (cx) => {
+      if (!(await readExtras().catch(() => false))) return;
+      this.forget(before);
+      this.keep();
+      cx.notify();
+    });
+  }
+
+  /** Takes the ids of panels that are no longer listed out of `workspace.panels`. */
+  forget(before) {
+    const panels = shared("workspace.panels");
+    const left = withoutGone(panels, before, extraPanels().map((p) => p.id));
+    if (Array.isArray(panels) && left.length !== panels.length) setShared("workspace.panels", left);
   }
 
   /** The tab bar restores a space's panel only among these, so the cockpit's own panels, and the extra ones, survive a space switch. */
