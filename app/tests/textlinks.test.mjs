@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { linkify, linkOf, imagesIn, pathOf, fileAndLine, expand, resolveIn } from "../mods/cockpit/textlinks.js";
+import { linkify, linkOf, imagesIn, pathOf, fileAndLine, expand, resolveIn, candidates } from "../mods/cockpit/textlinks.js";
 
 test("bare paths and URLs become links, their sentence's punctuation left outside", () => {
   assert.equal(
@@ -108,4 +108,21 @@ test("a long run of ./ stays fast, and underscore emphasis is not taken for a fi
   assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms`);
   assert.ok(!linkify("_lib/a.ex_", { cwd: CWD }).includes("a.ex_]("));
   assert.equal(linkify("see *lib/a.ex*", { cwd: CWD }), "see *[lib/a.ex](file:///r/automation/lib/a.ex)*");
+});
+
+test("a clicked file is looked for in the folders above the agent's, never above home", () => {
+  assert.deepEqual(candidates("/Users/me/ws/auto/integrations/ai/tasks/plan.md", "/Users/me/ws/auto/integrations", "/Users/me"), [
+    "/Users/me/ws/auto/integrations/ai/tasks/plan.md",
+    "/Users/me/ws/auto/ai/tasks/plan.md",
+    "/Users/me/ws/ai/tasks/plan.md",
+    "/Users/me/ai/tasks/plan.md",
+  ]);
+  assert.deepEqual(candidates("/tmp/x/a.md", "/Users/me/ws", "/Users/me"), ["/tmp/x/a.md"]);
+  assert.deepEqual(candidates("/Users/me/ws/a.md", null, "/Users/me"), ["/Users/me/ws/a.md"]);
+  assert.deepEqual(candidates("/opt/w/sub/a.md", "/opt/w/sub", "/Users/me"), ["/opt/w/sub/a.md"]);
+});
+
+test("no parent folders are tried without a home, or for a path that climbs with ..", () => {
+  assert.deepEqual(candidates("/h/a/b/x.md", "/h/a/b", ""), ["/h/a/b/x.md"]);
+  assert.deepEqual(candidates("/h/a/b/../../x.md", "/h/a/b", "/h"), ["/h/a/b/../../x.md"]);
 });

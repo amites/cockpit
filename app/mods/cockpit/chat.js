@@ -27,7 +27,7 @@ import { modelName, pickChips, modeOf, modeChoices, unaskedModes, asksLess, next
 import { statusMark } from "./chat-top.js";
 import { hint, keyText } from "./commands.js";
 import { pasteImage, thumbnail, IMAGE_LINE } from "./paste.js";
-import { linkify, imagesIn, pathOf, fileAndLine, expand } from "./textlinks.js";
+import { linkify, imagesIn, pathOf, fileAndLine, expand, candidates } from "./textlinks.js";
 import { openCode } from "./code.js";
 import { TOOK, boxTakesBack } from "./browser.js";
 import { tokens, TEXT, RADIUS, Icon, Spinner, Chip, Empty, Card, Button, HubDown, openMenu, AgentLogo, dur } from "./ui.js";
@@ -2233,13 +2233,21 @@ export default class Chat {
     if (!path) return openUrl(url);
     const { file, line } = fileAndLine(expand(path, home()));
     if (IMAGE_LINE.test(file)) return openUrl(file);
-    // A path that names nothing (a relative one read against the wrong folder, a file since deleted) opens nothing.
+    // A path that names nothing where it was read opens nothing; a relative one is also looked for in the folders
+    // above the agent's (see `candidates`), and when it is nowhere a notice says so rather than the click going quiet.
     // Where `test` cannot run (Windows), the file is taken to be there and opened as before.
-    const check = (flag) => exec("test", [flag, file]).then((r) => r?.code === 0, () => null);
+    const check = (flag, at) => exec("test", [flag, at]).then((r) => r?.code === 0, () => null);
     (async () => {
-      if ((await check("-e")) === false) return;
-      if (await check("-d")) return openUrl(file);
-      openCode(file, { line: line ?? undefined });
+      let found = null;
+      for (const at of candidates(file, this.folder(), home())) {
+        const there = await check("-e", at);
+        if (there === false) continue;
+        found = at;
+        break;
+      }
+      if (!found) return notify({ title: "File not found", body: path, level: "warning", timeout: 4000 });
+      if (await check("-d", found)) return openUrl(found);
+      openCode(found, { line: line ?? undefined });
     })();
   }
 

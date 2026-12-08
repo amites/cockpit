@@ -69,6 +69,28 @@ export function resolveIn(cwd, rel) {
   return `${drive}/${parts.join("/")}`;
 }
 
+/**
+ * Where a clicked file may be: the path itself, then, when it sits under `cwd`, the same relative path under each
+ * folder above `cwd` up to `home`. The folder the hub reports for an agent can be a subfolder of the one it really
+ * works in (a repo inside it), and a path the agent wrote relative to its own folder is then one level up.
+ */
+export function candidates(file, cwd, home) {
+  const out = [file];
+  const base = String(cwd ?? "").replace(/\/+$/, "");
+  if (!base || !file.startsWith(`${base}/`)) return out;
+  const rel = file.slice(base.length + 1);
+  const top = String(home ?? "").replace(/\/+$/, "");
+  // Without a home to stop at, or with a `..` that could climb past it, only the path as written is tried.
+  if (!top || rel.split("/").includes("..")) return out;
+  let dir = base;
+  while (dir.includes("/") && dir !== top) {
+    dir = dir.slice(0, dir.lastIndexOf("/"));
+    if (!dir || (top && !`${dir}/`.startsWith(`${top}/`))) break;
+    out.push(`${dir}/${rel}`);
+  }
+  return out;
+}
+
 const isRelative = (path) => !/^(?:~|\/|[A-Za-z]:[\\/]|\\\\)/.test(path);
 
 /** The link of a path relative to `cwd`, or null when there is no folder to read it in or it reads as a URL. */
