@@ -16,7 +16,7 @@ import { tokens, TEXT, RADIUS, Icon, Spinner, Mono, openMenu } from "./ui.js";
 // The agents, Home and queue views, followed once per window whichever copies ask (feed.js).
 const following = sharing(hub.subscribe);
 
-export { PANELS, PANELED, PANEL_CHILD, openPanel, closePanel, togglePanel } from "./commands.js";
+export { PANELS, PANELED, PANEL_CHILD, openPanel, closePanel, togglePanel, panelFull, togglePanelFull } from "./commands.js";
 
 /** A node of the shown layout by id. */
 export function findNode(node, id) {

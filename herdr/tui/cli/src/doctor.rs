@@ -556,6 +556,31 @@ impl Doctor {
     fn installs(&self) {
         self.folders();
         self.binary_link();
+        self.panels();
+    }
+
+    /// The extra side panels `app.panels` lists: each one that cannot be installed is a warning.
+    fn panels(&self) {
+        let Some(config) = self.config.as_ref().filter(|c| !c["app"]["panels"].is_null()) else { return };
+        let (valid, problems) = crate::gui::panels(config, &crate::gui::source());
+        for problem in &problems {
+            warn("install.panels", &format!("{problem} → fix app.panels in config.json, then cockpit app install"));
+        }
+        let mods = cockpit_core::frontend::app_home().join("mods");
+        let broken: Vec<_> = valid
+            .iter()
+            .filter_map(|p| p["mod"].as_str())
+            .filter(|m| !(mods.join(m).join("mod.json").is_file() && mods.join(m).join("main.js").is_file()))
+            .collect();
+        for name in &broken {
+            warn(
+                "install.panels",
+                &format!("the mod {name} of a panel has no mod.json and main.js in {} → install the mod, then cockpit app install", mods.display()),
+            );
+        }
+        if problems.is_empty() && broken.is_empty() {
+            ok("install.panels", &format!("{} extra side panels in app.panels", valid.len()));
+        }
     }
 
     /// The `cockpit` a shell runs, which has to go through the link: an update installs in a new folder and prunes the

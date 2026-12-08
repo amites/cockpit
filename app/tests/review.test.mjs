@@ -338,3 +338,66 @@ test("Windows review headings use the repository basename", async () => {
   const r = copy(Review, String.raw`C:\acme\api`, { model: { scope: "uncommitted", files: [], about: {} } });
   assert.ok(d.flat(r.header(new Proxy({}, { get: () => "#888888" }), false)).includes("api"));
 });
+
+/** A Review over a stand-in diff, Herdr's shared state in `state`: just what keeping drafts touches. */
+async function draftsReview(state) {
+  const herdr = { shared: (key) => state.get(key), setShared: (key, value) => void state.set(key, value) };
+  const { Review } = await reviewModule([], { stubs: { herdr } });
+  const make = (model) => {
+    const r = Object.create(Review.prototype);
+    const diff = {
+      comments: [], composer: null, viewed: new Set(), files: () => model.files,
+      restore(kept) { this.comments = kept.map((c) => ({ ...c, stale: !model.files.some((f) => f.path === c.path) })); },
+      review() { return this.comments.filter((c) => !c.stale); },
+      setViewed(paths) { this.viewed = paths; },
+    };
+    Object.assign(r, { repo: API, scope: "branch", branch: null, model, keyed: null, saved: null, diff });
+    return r;
+  };
+  return make;
+}
+
+const QUOTA_MODEL = { repo: API, about: { branch: "eng-412-quotas" }, files: [{ path: "lib/quota.ex", lines: [] }] };
+
+test("a draft whose line is gone for now stays kept: only sending or clearing lets one go", async () => {
+  const state = new Map();
+  const make = await draftsReview(state);
+  const r = make(QUOTA_MODEL);
+  r.sync();
+  r.diff.comments = [
+    { path: "lib/quota.ex", line: 3, old: false, code: "x", text: "why 1500?" },
+    { path: "lib/gone.ex", line: 9, old: false, code: "y", text: "keep a default", stale: true },
+  ];
+  r.persist();
+  const kept = Object.values(state.get("review.drafts"))[0].comments.map((c) => c.text);
+  assert.deepEqual([...kept], ["why 1500?", "keep a default"]);
+  const again = make(QUOTA_MODEL);
+  again.sync();
+  assert.deepEqual([...again.diff.review()].map((c) => c.text), ["why 1500?"], "the one whose file left the diff waits unseen");
+  assert.equal(again.diff.comments.length, 2);
+});
+
+test("a second copy of the review takes the drafts the first one kept, and a Restore after a switch goes back to its own review", async () => {
+  const state = new Map();
+  const make = await draftsReview(state);
+  const panel = make(QUOTA_MODEL), reading = make(QUOTA_MODEL);
+  panel.sync();
+  reading.sync();
+  panel.diff.comments = [{ path: "lib/quota.ex", line: 3, old: false, code: "x", text: "why 1500?" }];
+  panel.persist();
+  reading.sync();
+  assert.deepEqual([...reading.diff.comments].map((c) => c.text), ["why 1500?"], "the other copy sees it at its next read");
+  const before = { diff: panel.diff, key: panel.keyed };
+  const sent = panel.diff.comments;
+  panel.diff.comments = [];
+  panel.persist();
+  // The panel moves to another branch: a new diff and key, as a switch makes them.
+  panel.diff = { ...panel.diff, comments: [] };
+  panel.branch = "eng-417-banner";
+  panel.keyed = null;
+  panel.sync();
+  panel.putBack(before.diff, before.key, sent);
+  assert.equal(panel.diff.comments.length, 0, "nothing lands in the other branch's review");
+  const drafts = state.get("review.drafts");
+  assert.deepEqual([...drafts[before.key].comments].map((c) => c.text), ["why 1500?"], "the comments go back to the branch they were written on");
+});
