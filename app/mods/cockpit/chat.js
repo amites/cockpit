@@ -29,7 +29,7 @@ import { hint, keyText } from "./commands.js";
 import { pasteImage, thumbnail, IMAGE_LINE } from "./paste.js";
 import { linkify, imagesIn, pathOf, fileAndLine, expand } from "./textlinks.js";
 import { openCode } from "./code.js";
-import { TOOK, boxTakesBack } from "./browser.js";
+import { TOOK, boxTakesBack, focusHeld } from "./browser.js";
 import { tokens, TEXT, RADIUS, Icon, Spinner, Chip, Empty, Card, Button, HubDown, openMenu, AgentLogo, dur } from "./ui.js";
 import { NEXT_KEYS, NextSteps, nextKey, nextShown } from "./next-steps.js";
 
@@ -451,6 +451,8 @@ export default class Chat {
    * focused pane's, else the one in the tab in front). A tab no agent runs in has none: the chat is empty there.
    */
   wanted() {
+    // A focus a browser took, and cockpit gives back, keeps the subject and its pin where the person was.
+    if (this.target !== undefined && focusHeld()) return this.target;
     const here = this.inView();
     const focus = focused();
     let pinned = shared(CHAT_PIN);

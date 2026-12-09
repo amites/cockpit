@@ -11,6 +11,8 @@ import * as hub from "./hub.js";
 import { tokens, TEXT, RADIUS, Icon, Button } from "./ui.js";
 import { openPanel, closePanel, panelOpen } from "./commands.js";
 import { layoutName, nodeOf } from "./screens.js";
+import { guardFocus, focusHeld } from "./browser.js";
+import { waitingVersion } from "./waiting.js";
 
 /** The side panel's child that is the browser's slot, in both layouts. */
 export const WEB = "web";
@@ -172,10 +174,17 @@ export function followBrowser(cx) {
     cx.notify();
   });
   let stopped = false;
+  let drawn = -1;
   cx.spawn(async (cx) => {
     while (!stopped) {
       await hub.sleep(cx, 100);
       try {
+        // The same clock gives back the focus a terminal-browser split takes, in every layout, and draws its mark.
+        guardFocus();
+        if (waitingVersion() !== drawn) {
+          drawn = waitingVersion();
+          cx.notify();
+        }
         if (followPanel()) cx.notify();
         reportSlot();
         // A newer slot that waited behind a report that never came back goes now.
@@ -188,6 +197,8 @@ export function followBrowser(cx) {
 
 /** Runs `panelSteps` on the window as it is; true when the panel moved. */
 export function followPanel() {
+  // A focus a browser took and cockpit gives back moves no panel.
+  if (focusHeld()) return false;
   const st = slot();
   const tree = layout();
   const terminal = focused()?.terminal ?? null;

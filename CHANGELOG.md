@@ -5,6 +5,11 @@ Each version is tagged `v<version>` and has a GitHub release with these notes, b
 plugin, share the version with the apps (`herdr/tui/Cargo.toml`), whose binaries the release builds; the section for it
 must be here first.
 
+## Unreleased
+
+- Fix: a browser an agent opens no longer takes the window: the focus goes back to where you were, a globe on its session's sidebar row says it is waiting, and the side panel opens on it when you go to that session (`browserTakesFocus` brings back the old behaviour)
+- Fix: a session started from the Start dialog comes up in Cockpit Chat only if you are still where you started it; otherwise its sidebar row is marked
+
 ## 1.10.0 (2026-12-01)
 
 - New: five of cockpit's views are mods of their own for the Herdr gallery, to put in a layout of your own: links, browser, show, review and hub (inbox, monitor, runbook, routines, todo, mail, meetings) (#142)
