@@ -2533,6 +2533,22 @@ mod tests {
     }
 
     #[test]
+    fn numbers_that_do_not_match_the_pictures_pair_them_in_order_and_spare_a_typed_placeholder() {
+        let cache = tempfile::tempdir().unwrap();
+        let gif = json!({"type": "image", "source": {"type": "base64", "media_type": "image/gif", "data": "R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=="}});
+        let line = sent_line(&[said("[Image #1] then [Image #2]"), png(crate::images::PIXEL), gif.clone()], &[7]);
+        let [text] = &chat_of(&[line], cache.path())[..] else { panic!("one message") };
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines.len() == 3 && lines[0].ends_with(".png") && lines[1] == "then" && lines[2].ends_with(".gif"), "{lines:?}");
+        let line = sent_line(&[said("[Image #5] beside [Image #6], unlike [Image #1]"), png(crate::images::PIXEL), gif], &[]);
+        let [text] = &chat_of(&[line], cache.path())[..] else { panic!("one message") };
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(lines[0].ends_with(".png") && lines[1] == "beside" && lines[2].ends_with(".gif"));
+        assert_eq!(lines[3], ", unlike [Image #1]", "the placeholder the person typed keeps its words");
+    }
+
+    #[test]
     fn a_picture_that_cannot_be_written_leaves_its_placeholder() {
         let cache = tempfile::tempdir().unwrap();
         let huge = "A".repeat(crate::images::MAX_BYTES / 3 * 4 + 8);
