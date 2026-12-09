@@ -4,7 +4,7 @@
 // its split takes is given back to where the person was (`guardFocus`), unless `browserTakesFocus` is on.
 
 import { run, panes, focused, layout, shared, setShared } from "herdr";
-import { openPanel, closePanel, panelOpen } from "./commands.js";
+import { openPanel, closePanel, panelOpen, panelFull } from "./commands.js";
 import { layoutName, nodeOf, CHAT_SUBJECT } from "./screens.js";
 import { option } from "./config.js";
 import { placeOf, samePlace, clearStarted, bumpWaiting, noteAct, lastAct } from "./waiting.js";
@@ -366,7 +366,7 @@ export function syncBrowser(now = Date.now()) {
 /** Opens the panel on the browser, wide enough for a page. */
 function open(tree) {
   const width = nodeOf("panel", tree)?.size?.px ?? 0;
-  if (width < WIDTH) run("layout.resize", { id: "panel", px: WIDTH });
+  if (width < WIDTH && !panelFull(tree)) run("layout.resize", { id: "panel", px: WIDTH });
   openPanel(BROWSER);
 }
 
