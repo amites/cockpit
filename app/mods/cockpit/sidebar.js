@@ -7,6 +7,8 @@ import { h_flex, v_flex } from "gpui-base";
 import { run, shared, setShared, focused, spaces, agents, machines, hc, panes, terminals, setAgentOrder, notify, openOverlay, window as win, exec } from "herdr";
 import * as hub from "./hub.js";
 import { followBrowser } from "./web.js";
+import { focusHeld, waitingIn, letIn, WAITING_TIP } from "./browser.js";
+import { startedWaits, clearStarted, noteAct, waitKind, STARTED_TIP } from "./waiting.js";
 import { deliver } from "./notify.js";
 import { rowsOf, countsOf, agentStatus, needing, showBadge, childTerminals } from "./fleet.js";
 import { option } from "./config.js";
@@ -194,8 +196,11 @@ export default class Sidebar {
     // A space or tab picked anywhere brings the work area back (Home keeps its own focused agent).
     const f = focused();
     const place = f ? `${f.space}/${f.tab}` : null;
-    if (this.place !== null && place !== this.place && active !== screens().work && active !== "home" && active !== "tab") cx.timer.after(1, () => showWork());
-    this.place = place;
+    // A focus a browser took is given back: it brings no screen, and the place stays the person's.
+    if (!focusHeld()) {
+      if (this.place !== null && place !== this.place && active !== screens().work && active !== "home" && active !== "tab") cx.timer.after(1, () => showWork());
+      this.place = place;
+    }
     const rail = this.width < 160;
     const model = this.agents;
     const rows = model.rows;
@@ -285,6 +290,8 @@ export default class Sidebar {
     return v_flex()
       .id("cockpit-sidebar")
       .size_full()
+      // A click in the sidebar is the person's: the focus change it brings is never given back.
+      .on_mouse_down("left", () => noteAct())
       .on_size_change((size, cx) => {
         if (Math.abs(size.width - this.width) > 1) {
           this.width = size.width;
@@ -480,6 +487,7 @@ export default class Sidebar {
     const reads = r.paused ? "Paused · picks up when you write" : layoutName() === "cockpit" ? "Reads in Cockpit Chat" : null;
     if (r.driven && reads) parts.unshift(h_flex().min_w(0).gap(4).items_center().child(Icon("message-square", { size: 11 })).child(div().min_w(0).truncate().child(reads)));
     const flash = this.flashes.of(r.terminal);
+    const waits = this.waitMark(id, r);
     const row = h_flex()
       .id(id)
       .relative()
@@ -508,6 +516,7 @@ export default class Sidebar {
           .child(div().truncate().text_size(TEXT.base).text_color(r.stage === "idle" || r.stage === "merged" ? k.mutedFg : k.foreground).child(r.title || r.tab?.name || r.address))
           .when(parts.length > 0, (e) => e.child(h_flex().min_w(0).gap(6).text_size(TEXT.xs).text_color(k.mutedFg).children(parts))),
       )
+      .when(Boolean(waits), (e) => e.child(waits))
       .when(hovered, (e) =>
         e.child(
           h_flex()
@@ -533,6 +542,30 @@ export default class Sidebar {
       .child(h_flex().flex_wrap().gap(4).children(Chips(r, { id: `${id}-hc` })))
       .child(div().text_size(TEXT.xs).text_color(k.dim).child(`${r.agent_name ? `${r.agent_name} · ` : ""}${r.driven ? `A session cockpit drives · ${String(r.cwd ?? "").split("/").pop()}` : `${r.space?.name ?? ""} · ${r.tab?.name ?? ""}`}${r.cost ? ` · ~$${r.cost.toFixed(2)} estimated` : ""}${r.context ? ` · context ${Math.round(r.context)}%` : ""}`));
     return HoverCard(`${id}-hover`, tracked, card, { width: 340, openDelay: 650 });
+  }
+
+  /**
+   * The quiet mark of what waits for the person in a session they are not on: a browser its agent opened, or the
+   * session itself when it started after they moved on. A click goes there, which lets the browser into the panel.
+   */
+  waitMark(id, r) {
+    if (r.remote) return null;
+    const browser = waitingIn(r.tab?.id ?? r.tab);
+    const kind = waitKind({ driven: r.driven, browser, started: startedWaits(r.terminal) });
+    if (!kind) return null;
+    return Button(`${id}-waits`, {
+      icon: browser ? "globe" : "message-square",
+      variant: "ghost",
+      size: "icon-sm",
+      tooltip: browser ? WAITING_TIP : STARTED_TIP,
+      onClick: (_e, cx) => {
+        cx.stop_propagation();
+        if (browser) letIn(browser);
+        else clearStarted(r.terminal);
+        this.agents.go(cx, r);
+        cx.notify();
+      },
+    });
   }
 
   /** Sub-agents an agent started (`hc run`), under it with tree lines, their addresses pushed on `order`; a click peeks. */

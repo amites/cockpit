@@ -5,13 +5,14 @@
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState } from "gpui-base";
-import { closeOverlay, openOverlay, props, shared } from "herdr";
+import { closeOverlay, openOverlay, props, shared, focused } from "herdr";
 import * as hub from "./hub.js";
 import { readInChat } from "./screens.js";
 import { tokens, TEXT, RADIUS, Icon, Spinner, Button, Kbd, TextField, Pills, AlertDialog, HubDown, alpha, AgentLogo } from "./ui.js";
 import { emptyState, requestOf, applyFix, edited, phase, resolved, stepMark, shortPath, choicesOf, agentOf, takesModel } from "./startform.js";
 import { startPicks, keptPicks } from "./picks.js";
 import { MOD } from "./mod.js";
+import { placeOf, samePlace, markStarted } from "./waiting.js";
 
 const PLAN_AFTER_MS = 250;
 
@@ -30,6 +31,11 @@ export function openStart(source = "") {
   openOverlay({ mod: MOD, props: { app: "start", source: given.source ?? "", run: given.run ?? "" }, kind: "dialog", modal: true, width: 640, height: 0.86 });
 }
 
+/** Whether the person is still where they started the work, on the dialog they started it from. */
+export function stillThere({ from, now, closed }) {
+  return !closed && samePlace(from, now);
+}
+
 export default class Start {
   init(p, cx) {
     const given = p ?? props() ?? {};
@@ -41,6 +47,8 @@ export default class Start {
     this.run = null;
     this.reply = null;
     this.started = Boolean(given.run);
+    // Where the person was when the work started: a session that comes up is brought to them only if they still are.
+    this.from = this.started ? placeOf(focused()) : null;
     this.confirm = null;
     this.home = "";
     this.sub = null;
@@ -210,10 +218,12 @@ export default class Start {
       if (m.view !== "start") return;
       if (m.value?.run) this.run = m.value.run;
       else if (this.reply?.error) this.run = { state: "failed", steps: this.run?.steps ?? [], error: { step: "start", text: this.reply.error }, retry: true };
-      // A session cockpit drives that was open already is brought up in Cockpit Chat, where it is read.
+      // A session cockpit drives that was open already is brought up in Cockpit Chat, where it is read, while the
+      // person is still on the dialog where they started it; moved on, they find it marked in the sidebar.
       if (this.run?.state === "done" && this.plan?.session === true && this.run.made?.pane && !this.opened) {
         this.opened = true;
-        readInChat(this.run.made.pane);
+        if (stillThere({ from: this.from, now: placeOf(focused()), closed: this.closed })) readInChat(this.run.made.pane);
+        else markStarted(this.run.made.pane);
       }
       if (this.run?.state === "done") cx.timer.after(900, () => this.dismiss());
       cx.notify();
@@ -225,6 +235,7 @@ export default class Start {
     if (!this.ready()) return;
     if (how === "key" && this.typedOutside) return cx.notify();
     this.started = true;
+    this.from = placeOf(focused());
     // The fields go: the dialog itself takes the keyboard, for r, c and Esc.
     this.handle.focus();
     this.run = null;

@@ -105,7 +105,7 @@ async function dialog(planFor) {
   const imports = {
     "gpui-kit": { div: stub() },
     "gpui-base": { h_flex: stub(), v_flex: stub(), InputState },
-    herdr: { closeOverlay: () => world.dismissed++, openOverlay: () => {}, props: () => ({ overlay: "o1" }), shared: () => null },
+    herdr: { closeOverlay: () => world.dismissed++, openOverlay: () => {}, props: () => ({ overlay: "o1" }), shared: () => null, focused: () => world.focus ?? null },
     "./hub.js": {
       install: async () => ({ home: "/home/me" }),
       fetchDetails: async (_n, { request }) => planFor(request),
@@ -123,7 +123,7 @@ async function dialog(planFor) {
     const m = new SourceTextModule(await readFile(new URL(file, mods), "utf8"), { context, identifier: file });
     loaded.set(file, m);
     await m.link(async (name) =>
-      name === "./startform.js" || name === "./picks.js" || name === "./mod.js"
+      name === "./startform.js" || name === "./picks.js" || name === "./mod.js" || name === "./waiting.js"
         ? load(name.slice(2))
         : new SyntheticModule(Object.keys(imports[name]), function () {
             for (const [k, v] of Object.entries(imports[name])) this.setExport(k, v);
@@ -137,7 +137,7 @@ async function dialog(planFor) {
   s.init({ source: "" }, cx);
   const key = (k) => s.key({ keystroke: k, key: k, modifiers: {} }, cx);
   const type = (text) => (s.source.set_value(text), s.set(cx, "source", text));
-  return { s, key, type, world, cx };
+  return { s, key, type, world, cx, module: (file) => loaded.get(file).namespace };
 }
 
 const settle = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -290,4 +290,27 @@ test("a second Start on a ticket whose driven session is open brings that sessio
   world.push({ state: "done", steps: [], made: { pane: "claude:1793611000000" } });
   world.push({ state: "done", steps: [], made: { pane: "claude:1793611000000" } });
   assert.deepEqual(world.read, [["claude:1793611000000"]], "read in the chat, once");
+});
+
+test("a session that comes up after the person moved on waits behind a mark instead of taking the window", async () => {
+  const sessionPlan = (request) => ({ ...readyPlan(request), place: "focus", session: true, space: "claude:1793611000000" });
+  const { s, type, world, cx, module } = await dialog(sessionPlan);
+  world.focus = { space: "s1", tab: "tb1", pane: "p62d2", terminal: "t2" };
+  type("ENG-412");
+  await settle();
+  s.start(cx);
+  // Something else came in front meanwhile: the person is no longer where they started it.
+  world.focus = { space: "s2", tab: "tb7", pane: "p9a01", terminal: "t9" };
+  world.push({ state: "done", steps: [], made: { pane: "claude:1793611000000" } });
+  assert.equal(world.read, undefined, "nothing switches the window");
+  assert.equal(module("waiting.js").startedWaits("claude:1793611000000"), true, "the sidebar marks the session");
+});
+
+test("still there: the same place with the dialog open; a closed dialog or another tab is not", async () => {
+  const { module } = await dialog(readyPlan);
+  const { stillThere } = module("start.js");
+  const at = { space: "s1", tab: "tb1", pane: "p62d2", terminal: "t2" };
+  assert.equal(stillThere({ from: at, now: { ...at }, closed: false }), true);
+  assert.equal(stillThere({ from: at, now: { ...at, tab: "tb2" }, closed: false }), false);
+  assert.equal(stillThere({ from: at, now: at, closed: true }), false);
 });

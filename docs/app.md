@@ -404,8 +404,17 @@ showing the terminal: a `screen` stack over a 56px `chat-top` bar, beside the co
 `workspace-chrome` brand row, `sidebar` view and footer), which ⌘B opens and closes. Its agent screen is a row of the
 `view` stack (`chat` and `tab`) beside the same `panel` the cockpit layout has, so `show`'s charts, the review screen,
 files and changes are ⌘⌥B away in both, and so is `web`, the Chromium side browser's slot. Its panel also has `browser`, a block of the tab in front: a terminal-browser
-split beside the agent opens the panel there, at least 600px wide, with its tab zoomed on the browser (`browser.js`,
-on the top bar's clock), and the chat's box keeps the keyboard. The panel put on another child or closed, the Tab
+split beside the agent waits behind a globe on its session's sidebar row until the person goes to that session, clicks
+the globe, or opens the panel on the browser; then the panel opens there, at least 600px wide, with its tab zoomed on the
+browser (`browser.js`, on the top bar's clock), and the chat's box keeps the keyboard. terminal-browser focuses its split,
+its tab and its pane: in every layout, the sidebar's clock (`guardFocus`) sees the focus land on a pane that appeared
+less than 4 s before in a tab an agent runs in, with no click or key of the person's in the mod just before, and gives
+it back to the space, tab and pane the person was on (in their own tab only once it is a browser and they were on the
+agent; a browser split from their own shell is theirs). The restore is checked once it had time to land, tried once
+more, then left; while it is on its way, the chat's subject, the sidebar's screen and the web panel stay where they were
+(`focusHeld`). A browser waiting in the tab in front also gets a globe on the top bar. `browserTakesFocus` brings back the browser taking the focus
+and the panel at once. A session started from the Start dialog comes up in Cockpit Chat only when the person is still
+where they started it; otherwise its sidebar row is marked. The panel put on another child or closed, the Tab
 screen, or another layout gives the tab back unzoomed; the Tab screen hands the browser back to the panel on the way
 back to the chat, and a browser closing closes its panel. Here the panel is the chat subject's (`panelFollows` in
 `commands.js`): whether it is open, its child, the file it opened last and the editor's tabs, unsaved edits included,
