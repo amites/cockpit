@@ -8,7 +8,7 @@ import { run, shared, setShared, focused, spaces, agents, machines, hc, panes, t
 import * as hub from "./hub.js";
 import { followBrowser } from "./web.js";
 import { focusHeld, waitingIn, letIn, WAITING_TIP } from "./browser.js";
-import { startedWaits, clearStarted, STARTED_TIP } from "./waiting.js";
+import { startedWaits, clearStarted, noteAct, waitKind, STARTED_TIP } from "./waiting.js";
 import { deliver } from "./notify.js";
 import { rowsOf, countsOf, agentStatus, needing, showBadge, childTerminals } from "./fleet.js";
 import { option } from "./config.js";
@@ -272,6 +272,8 @@ export default class Sidebar {
     return v_flex()
       .id("cockpit-sidebar")
       .size_full()
+      // A click in the sidebar is the person's: the focus change it brings is never given back.
+      .on_mouse_down("left", () => noteAct())
       .on_size_change((size, cx) => {
         if (Math.abs(size.width - this.width) > 1) {
           this.width = size.width;
@@ -530,9 +532,9 @@ export default class Sidebar {
    */
   waitMark(id, r) {
     if (r.remote) return null;
-    const browser = r.driven ? null : waitingIn(r.tab?.id ?? r.tab);
-    const started = r.driven && startedWaits(r.terminal);
-    if (!browser && !started) return null;
+    const browser = waitingIn(r.tab?.id ?? r.tab);
+    const kind = waitKind({ driven: r.driven, browser, started: startedWaits(r.terminal) });
+    if (!kind) return null;
     return Button(`${id}-waits`, {
       icon: browser ? "globe" : "message-square",
       variant: "ghost",

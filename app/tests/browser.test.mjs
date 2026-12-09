@@ -171,108 +171,164 @@ test("the chat's box takes the keyboard back once the panel's move landed, once,
 });
 
 // The person types in the chat on Sam's session (tb0); Maya's agent in tb1 opens a browser in the background.
-const SAM = { pane: "p0a11", terminal: "t1", tab: "tb0", title: "codex", program: program("codex", "Codex"), zoomed: false };
+const SAM = { pane: "p0a11", terminal: "t1", tab: "tb0", title: "claude", program: program("claude", "Claude Code"), zoomed: false };
 const HERE = { space: "s1", tab: "tb0", pane: "p0a11", terminal: "t1" };
+const THERE = { space: "s1", tab: "tb1", pane: "pe496", terminal: "t3" };
 const SHELL = { ...BROWSER_PANE, program: program("zsh"), title: "zsh" };
 const old = { p0a11: -Infinity, p62d2: -Infinity };
-const tabs = { tb0: -Infinity, tb1: -Infinity };
-const guard = { follow: false, list: [SAM, AGENT, BROWSER_PANE], focus: HERE, place: HERE, born: { ...old, pe496: 10_000 }, tabBorn: tabs, now: 10_200, pending: [], ready: [] };
+const guard = { follow: false, list: [SAM, AGENT, BROWSER_PANE], focus: HERE, place: HERE, born: { ...old, pe496: 10_000 }, now: 10_200, pending: [], ready: [] };
+const stolen = { ...guard, focus: THERE };
 
-test("a browser that appears in a background tab and takes the focus gives it back and waits behind a mark", async () => {
+test("a browser an agent opens in a background tab gives the focus back and waits behind a mark", async () => {
   const { browser } = await load("cockpit-chat");
-  const stolen = { ...guard, focus: { space: "s1", tab: "tb1", pane: "pe496", terminal: "t3" } };
-  assert.deepEqual(plain(browser.guardSteps(stolen)), [["pending", "pe496"], ["restore", HERE]]);
-  assert.equal(browser.takenFocus(stolen), "browser");
-  // terminal-browser splits a shell first and starts the browser in it: the focus on that shell is held, not followed.
+  assert.deepEqual(plain(browser.guardSteps(stolen)), [["pending", "pe496"], ["restore", { to: HERE, pane: "pe496", tries: 1 }]]);
+  assert.deepEqual(plain(browser.browserSteps({ ...base, pending: ["pe496"] })), [], "nothing opens or zooms meanwhile");
+  // Its second focus, once the first came back, is given back too, a few times at most.
+  assert.deepEqual(plain(browser.guardSteps({ ...stolen, marked: ["pe496"], pending: ["pe496"], restores: { pe496: 1 } }))[0][0], "restore");
+  assert.deepEqual(plain(browser.guardSteps({ ...stolen, marked: ["pe496"], pending: ["pe496"], restores: { pe496: 3 } })), [["giveup", "pe496"], ["ready", "pe496"], ["place", THERE]]);
+});
+
+test("the focus a split takes across tabs goes back while the pane is still a shell, and a slow browser is still marked", async () => {
+  const { browser } = await load("cockpit-chat");
   const split = { ...stolen, list: [SAM, AGENT, SHELL] };
-  assert.equal(browser.takenFocus(split), "hold");
-  assert.deepEqual(plain(browser.guardSteps(split)), [], "the place stays where the person was");
-  // It focuses its tab and pane again after the focus came back: given back again while the browser is new.
-  assert.deepEqual(plain(browser.guardSteps({ ...stolen, pending: ["pe496"], now: 12_000 })), [["restore", HERE]]);
-  assert.deepEqual(plain(browser.guardSteps({ ...stolen, pending: ["pe496"], settling: true })), [], "a restore on its way is let land");
-  // Nothing opens or zooms in the tab it took meanwhile.
-  assert.deepEqual(plain(browser.browserSteps({ ...base, pending: ["pe496"] })), []);
+  assert.equal(browser.takenFocus(split), "steal");
+  assert.deepEqual(plain(browser.guardSteps(split)), [["restore", { to: HERE, pane: "pe496", tries: 1 }]]);
+  // The browser starts in it long after: marked all the same, with the focus where the person is.
+  assert.deepEqual(plain(browser.guardSteps({ ...guard, now: 30_000, claimed: [] })), [["pending", "pe496"]]);
+});
+
+test("a browser the person starts from their own shell, or reaches by a click, keeps the focus", async () => {
+  const { browser } = await load("cockpit-chat");
+  // Their own shell in tb2, no agent there: terminal-browser splits beside it and focuses the split.
+  const mine = { pane: "p5b20", terminal: "t5", tab: "tb2", title: "zsh", program: program("zsh"), zoomed: false };
+  const own = { ...BROWSER_PANE, tab: "tb2" };
+  const at = { space: "s1", tab: "tb2", pane: "p5b20", terminal: "t5" };
+  const onIt = { space: "s1", tab: "tb2", pane: "pe496", terminal: "t3" };
+  const ran = plain(browser.guardSteps({ ...guard, list: [mine, own, AGENT], place: at, focus: onIt }));
+  assert.deepEqual(ran, [["pending", "pe496"], ["claim", "pe496"], ["ready", "pe496"], ["place", onIt]]);
+  // Even beside an agent, in their own tab, a split from their own shell is theirs.
+  assert.equal(browser.takenFocus({ ...guard, list: [mine, { ...AGENT, tab: "tb2" }, own], place: at, focus: onIt }), null);
+  // A click or key in the mod just before: the person went there.
+  assert.equal(browser.takenFocus({ ...stolen, actAt: 10_000 }), null);
+  // A tab no agent runs in: nothing to give back.
+  assert.equal(browser.takenFocus({ ...stolen, list: [SAM, BROWSER_PANE] }), null);
+});
+
+test("a browser that appears in the person's own tab is only marked, and the focus it takes from the agent goes back", async () => {
+  const { browser } = await load("cockpit-chat");
+  const mine = { space: "s1", tab: "tb1", pane: "p62d2", terminal: "t2" };
+  const quiet = { ...guard, list: [AGENT, BROWSER_PANE], focus: mine, place: mine };
+  assert.deepEqual(plain(browser.guardSteps(quiet)), [["pending", "pe496"]], "marked; staying in the tab lets nothing in");
+  const took = { ...quiet, focus: { ...mine, pane: "pe496", terminal: "t3" } };
+  assert.deepEqual(plain(browser.guardSteps(took)), [["pending", "pe496"], ["restore", { to: mine, pane: "pe496", tries: 1 }]]);
+  // Its shell waits a moment to become a browser, then counts as the person's: no hold lasts.
+  assert.equal(browser.takenFocus({ ...took, list: [AGENT, SHELL] }), "wait");
+  assert.equal(browser.takenFocus({ ...took, list: [AGENT, SHELL], now: 12_500 }), null);
+});
+
+test("a restore is checked: landed it ends, the person's own move wins at once, and one retry is all", async () => {
+  const { browser } = await load("cockpit-chat");
+  const restoring = { to: HERE, pane: "pe496", tries: 1, at: 10_200 };
+  const on = { ...stolen, pending: ["pe496"], marked: ["pe496"], restoring, now: 10_400 };
+  assert.deepEqual(plain(browser.guardSteps({ ...on, focus: HERE })), [["landed"]]);
+  assert.deepEqual(plain(browser.guardSteps(on)), [], "let land");
+  const away = { space: "s2", tab: "tb9", pane: "p9c00", terminal: "t9" };
+  assert.deepEqual(plain(browser.guardSteps({ ...on, focus: away })), [["landed"], ["claim", "pe496"], ["place", away]]);
+  assert.deepEqual(plain(browser.guardSteps({ ...on, now: 11_100 })), [["restore", { ...restoring, tries: 2 }]]);
+  assert.deepEqual(plain(browser.guardSteps({ ...on, restoring: { ...restoring, tries: 2 }, now: 11_100 })), [["giveup", "pe496"], ["place", THERE]]);
 });
 
 test("going to the browser's tab lets it in, and the panel opens on it there", async () => {
   const { browser } = await load("cockpit-chat");
   const there = { space: "s1", tab: "tb1", pane: "p62d2", terminal: "t2" };
-  const went = { ...guard, focus: there, pending: ["pe496"] };
-  assert.deepEqual(plain(browser.guardSteps(went)), [["ready", "pe496"], ["place", there]]);
+  assert.deepEqual(plain(browser.guardSteps({ ...guard, focus: there, pending: ["pe496"], marked: ["pe496"] })), [["ready", "pe496"], ["place", there]]);
   assert.deepEqual(plain(browser.browserSteps({ ...base, ready: ["pe496"] })), [["seen", "pe496"], ["open"], ["zoom", "pe496"], ["track", "pe496"]]);
-  // A click on the browser pane itself, once it is no longer new, is the person's too.
-  const clicked = { ...guard, focus: { space: "s1", tab: "tb1", pane: "pe496", terminal: "t3" }, place: there, pending: ["pe496"], now: 20_000 };
-  assert.deepEqual(plain(browser.guardSteps(clicked)), [["ready", "pe496"], ["place", clicked.focus]]);
-  // Opening the browser panel by hand lets a waiting browser in as well.
   const opened = plain(browser.browserSteps({ ...base, panel: true, child: "browser", pending: ["pe496"] }));
-  assert.deepEqual(opened, [["release", "pe496"], ["zoom", "pe496"], ["track", "pe496"]]);
+  assert.deepEqual(opened, [["release", "pe496"], ["zoom", "pe496"], ["track", "pe496"]], "opening the panel by hand lets it in");
 });
 
-test("a browser that appears in the person's own tab is only marked, and the focus it takes goes back to the agent", async () => {
+test("a pane the person focuses that is not new is never given back", async () => {
   const { browser } = await load("cockpit-chat");
-  const mine = { space: "s1", tab: "tb1", pane: "p62d2", terminal: "t2" };
-  const quiet = { ...guard, list: [AGENT, BROWSER_PANE], focus: mine, place: mine };
-  assert.deepEqual(plain(browser.guardSteps(quiet)), [["pending", "pe496"]], "marked; staying in the tab lets nothing in");
-  assert.deepEqual(plain(browser.guardSteps({ ...quiet, pending: ["pe496"], now: 30_000 })), [], "still waiting later");
-  const took = { ...quiet, focus: { ...mine, pane: "pe496", terminal: "t3" } };
-  assert.deepEqual(plain(browser.guardSteps(took)), [["pending", "pe496"], ["restore", mine]]);
-  // Its shell, before the browser starts in it, is not yet the person's place.
-  assert.equal(browser.takenFocus({ ...took, list: [AGENT, SHELL] }), "fresh");
-  assert.deepEqual(plain(browser.guardSteps({ ...took, list: [AGENT, SHELL] })), []);
-});
-
-test("a pane the person focuses that is not new is never given back, and a new tab of theirs is theirs", async () => {
-  const { browser } = await load("cockpit-chat");
-  const there = { space: "s1", tab: "tb1", pane: "pe496", terminal: "t3" };
-  const older = { ...guard, focus: there, born: { ...old, pe496: -Infinity } };
+  const older = { ...stolen, born: { ...old, pe496: -Infinity } };
   assert.equal(browser.takenFocus(older), null);
-  assert.deepEqual(plain(browser.guardSteps(older)), [["place", there]]);
-  const agent = { space: "s1", tab: "tb1", pane: "p62d2", terminal: "t2" };
-  assert.deepEqual(plain(browser.guardSteps({ ...guard, focus: agent, list: [SAM, AGENT] })), [["place", agent]]);
-  // A new tab the person opens is as new as its pane: theirs, followed at once.
-  const fresh = { pane: "p7c3e", terminal: "t8", tab: "tb5", title: "zsh", program: program("zsh"), zoomed: false };
-  const opened = { ...guard, list: [SAM, AGENT, fresh], focus: { space: "s1", tab: "tb5", pane: "p7c3e", terminal: "t8" }, born: { ...old, p7c3e: 10_000 }, tabBorn: { ...tabs, tb5: 10_000 } };
-  assert.equal(browser.takenFocus(opened), null);
-  // A place that closed is not given back to.
-  assert.equal(browser.takenFocus({ ...guard, list: [AGENT, BROWSER_PANE], focus: there }), null);
+  assert.deepEqual(plain(browser.guardSteps(older)), [["place", THERE]]);
+});
+
+test("a driven session's row, or the bar, marks a browser waiting in its tab", async () => {
+  const waiting = await import("../mods/cockpit/waiting.js");
+  assert.equal(waiting.waitKind({ driven: true, browser: "pe496", started: true }), "browser");
+  assert.equal(waiting.waitKind({ driven: true, started: true }), "started");
+  assert.equal(waiting.waitKind({ driven: false, started: true }), null);
+  const bar = await readFile(new URL("chat-top.js", MODS), "utf8");
+  assert.match(bar, /waitingIn\(focused\(\)\?\.tab\)/, "the top bar draws the tab in front's globe");
 });
 
 test("with browserTakesFocus on, a browser takes the focus and the panel as it appears, as it always did", async () => {
   const { browser } = await load("cockpit-chat");
   assert.equal(browser.FOLLOW_OPTION, "browserTakesFocus");
-  const stolen = { ...guard, follow: true, focus: { space: "s1", tab: "tb1", pane: "pe496", terminal: "t3" } };
-  assert.deepEqual(plain(browser.guardSteps(stolen)), [["place", stolen.focus]], "no mark, no restore");
-  assert.deepEqual(plain(browser.guardSteps({ ...stolen, pending: ["pe496"] })), [["drop", "pe496"], ["place", stolen.focus]], "marks left go");
+  const on = { ...stolen, follow: true };
+  assert.deepEqual(plain(browser.guardSteps(on)), [["place", THERE]], "no mark, no restore");
+  assert.deepEqual(plain(browser.guardSteps({ ...on, pending: ["pe496"] })), [["drop", "pe496"], ["place", THERE]], "marks left go");
   assert.deepEqual(plain(browser.browserSteps({ ...base, follow: true })), [["seen", "pe496"], ["open"], ["zoom", "pe496"], ["track", "pe496"]]);
 });
 
 test("a browser that closes drops its mark, and its panel and zoom go as before", async () => {
   const { browser } = await load("cockpit-chat");
   assert.deepEqual(plain(browser.guardSteps({ ...guard, list: [SAM, AGENT], pending: ["pe496"] })), [["drop", "pe496"]]);
-  assert.deepEqual(plain(browser.guardSteps({ ...guard, list: [SAM, AGENT], ready: ["pe496"] })), [["drop", "pe496"]]);
   const state = { ...base, list: [AGENT], panel: true, child: "browser", zoomed: "pe496", seen: ["pe496"] };
   assert.deepEqual(plain(browser.browserSteps(state)), [["close"], ["track", null]]);
 });
 
-test("in the window, in any layout: a stolen focus goes back to the person's tab and pane, and the browser is marked", async () => {
+test("in the window, in any layout: a stolen focus goes back, is checked, and the browser is marked", async () => {
   const f = await load("cockpit");
   f.state.set("layout", "cockpit");
   f.world.panes = [SAM, AGENT];
   f.world.focus = HERE;
   assert.equal(f.browser.guardFocus(1_000), false);
   f.world.panes = [SAM, AGENT, BROWSER_PANE];
-  f.world.focus = { space: "s1", tab: "tb1", pane: "pe496", terminal: "t3" };
+  f.world.focus = THERE;
   assert.equal(f.browser.focusHeld(1_050), true, "what follows the focus waits before the clock even looked");
   assert.equal(f.browser.guardFocus(1_100), true);
   assert.deepEqual(plain(f.ran), [["tab.select", { id: "tb0" }], ["pane.focus", { pane: "p0a11" }]]);
   assert.equal(f.browser.waitingIn("tb1"), "pe496");
-  assert.equal(f.browser.focusHeld(1_200), true, "held while the focus goes back");
   f.world.focus = HERE;
   f.ran.length = 0;
-  f.browser.guardFocus(2_000);
-  assert.deepEqual(f.ran, [], "nothing more once it is back");
-  // The person goes to Maya's session: the mark goes.
+  f.browser.guardFocus(1_300);
+  assert.equal(f.browser.focusHeld(1_350), false, "landed: nothing held");
+  assert.deepEqual(f.ran, []);
   f.world.focus = { space: "s1", tab: "tb1", pane: "p62d2", terminal: "t2" };
   assert.equal(f.browser.guardFocus(3_000), true);
-  assert.equal(f.browser.waitingIn("tb1"), null);
+  assert.equal(f.browser.waitingIn("tb1"), null, "the person went there: the mark goes");
+});
+
+test("in the window: a restore that never lands is tried once more, then the focus is left and nothing stays held", async () => {
+  const f = await load("cockpit");
+  f.state.set("layout", "cockpit");
+  f.world.panes = [SAM, AGENT];
+  f.world.focus = HERE;
+  f.browser.guardFocus(1_000);
+  f.world.panes = [SAM, AGENT, BROWSER_PANE];
+  f.world.focus = THERE;
+  f.browser.guardFocus(1_100);
+  f.browser.guardFocus(2_000);
+  f.browser.guardFocus(2_900);
+  assert.equal(f.ran.filter(([n]) => n === "pane.focus").length, 2, "one restore and one retry");
+  assert.equal(f.browser.focusHeld(3_000), false);
+  f.browser.guardFocus(3_500);
+  assert.equal(f.ran.filter(([n]) => n === "pane.focus").length, 2, "then left to the person");
+});
+
+test("in the window: what is there when the panes first arrive is old, even after an empty first look", async () => {
+  const f = await load("cockpit");
+  f.state.set("layout", "cockpit");
+  f.world.panes = [];
+  f.world.focus = null;
+  f.browser.guardFocus(1_000);
+  f.world.panes = [SAM, AGENT, BROWSER_PANE];
+  f.world.focus = HERE;
+  f.browser.guardFocus(1_100);
+  f.world.focus = THERE;
+  f.browser.guardFocus(1_200);
+  assert.deepEqual(f.ran, [], "an old browser is never given back");
+  assert.equal(f.browser.waitingIn("tb1"), null, "nor marked");
 });

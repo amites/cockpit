@@ -7,7 +7,7 @@ import { run, panes, focused, layout, shared, setShared } from "herdr";
 import { openPanel, closePanel, panelOpen } from "./commands.js";
 import { layoutName, nodeOf, CHAT_SUBJECT } from "./screens.js";
 import { option } from "./config.js";
-import { placeOf, samePlace, clearStarted, bumpWaiting } from "./waiting.js";
+import { placeOf, samePlace, clearStarted, bumpWaiting, noteAct, lastAct } from "./waiting.js";
 
 /** The side panel's child that shows the browser (cockpit-chat.json). */
 export const BROWSER = "browser";
@@ -31,13 +31,22 @@ export const FOLLOW_OPTION = "browserTakesFocus";
 export const WAITING_TIP = "A browser is waiting · click to open it";
 
 /**
- * How long after a pane appears the focus landing on it counts as taken from the person: nobody clicks a pane that
- * was not there a moment before, while terminal-browser focuses its split, then its tab, then the pane again.
+ * How long after a pane appears the focus landing on it can count as taken from the person: terminal-browser splits,
+ * starts the browser, then focuses its tab and its pane again within a moment.
  */
-export const FRESH_MS = 4000;
+export const CLAIM_MS = 4000;
 
-/** How long a focus given back is left to land before the focus counts as the person's again. */
+/** How long a shell split in the person's own tab waits to become a browser before it counts as theirs. */
+const WAIT_MS = 2000;
+
+/** How recent a click or key of the person's in the mod makes the focus that follows theirs. */
+const ACT_MS = 1500;
+
+/** How long a focus given back is left to land before it is checked. */
 const SETTLE_MS = 800;
+
+/** How many times one pane's focus is given back before it is left to the person. */
+const MAX_RESTORES = 3;
 
 /** How long a browser the person went to stays ready for the panel to open on it. */
 const READY_MS = 10_000;
@@ -101,59 +110,78 @@ export function browserSteps({ inChat, onTab, list, tab, focusedPane, panel, chi
   return steps;
 }
 
+/** Whether a pane runs an agent, which is what splits a browser beside itself. */
+const isAgentPane = (p) => Boolean(p?.program?.agent);
+
 /**
- * Whether the focus on `focus` was taken from the person, who was at `place`: `browser` when it sits on a browser pane
- * that appeared within FRESH_MS and that the person has not gone to (`ready`); `hold` when it sits on a pane that just
- * appeared in another tab older than it (terminal-browser's split runs a shell before the browser); `fresh` for a pane
- * that just appeared in the person's own tab, which counts as theirs once it is no longer new; else null. `born` and
- * `tabBorn` say when each pane and tab was first seen; one not seen yet is the newest of all.
+ * Whether the focus on `focus` was taken from the person, who was at `place`: `steal` when it landed on a pane that
+ * appeared after cockpit first looked (`born`), less than CLAIM_MS ago, that nobody claimed, in a tab an agent runs in,
+ * with no click or key of the person's in the mod just before (`actAt`). Across tabs or spaces that is enough, even
+ * while the pane is still the shell terminal-browser starts in; in the person's own tab only a browser counts, and only
+ * when they were on the agent itself (a browser split from their own shell is theirs). `wait` while such a pane in their
+ * tab is still a shell, for at most WAIT_MS. Else null: the focus is the person's.
  */
-export function takenFocus({ list, focus, place, born = {}, tabBorn = {}, now, ready = [] }) {
-  if (!focus?.pane || !place || focus.pane === place.pane) return null;
+export function takenFocus({ list, focus, place, born = {}, now, claimed = [], actAt = -Infinity }) {
+  if (!focus?.pane || !place || focus.pane === place.pane || claimed.includes(focus.pane)) return null;
   const all = list ?? [];
-  // A place that went away is no place to give the focus back to.
-  if (place.pane && !all.some((p) => p.pane === place.pane)) return null;
-  const at = born[focus.pane] ?? now;
-  if (now - at >= FRESH_MS || ready.includes(focus.pane)) return null;
   const pane = all.find((p) => p.pane === focus.pane);
-  if (!pane) return null;
-  if (isBrowserPane(pane)) return "browser";
-  if (focus.tab === place.tab) return "fresh";
-  const tabAt = tabBorn[focus.tab];
-  return tabAt !== undefined && tabAt < at ? "hold" : null;
+  const from = place.pane ? all.find((p) => p.pane === place.pane) : null;
+  // A place that went away is no place to give the focus back to.
+  if (!pane || (place.pane && !from)) return null;
+  const at = born[focus.pane] ?? now;
+  if (!Number.isFinite(at) || now - at >= CLAIM_MS || now - actAt < ACT_MS) return null;
+  if (!all.some((p) => p.tab === pane.tab && p.pane !== pane.pane && isAgentPane(p))) return null;
+  if (focus.tab !== place.tab || focus.space !== place.space) return "steal";
+  if (!isAgentPane(from)) return null;
+  if (isBrowserPane(pane)) return "steal";
+  return now - at < WAIT_MS ? "wait" : null;
 }
 
 /**
- * The steps that keep a browser an agent opens from taking the window: a browser that just appeared is marked
- * (`pending`), the focus it took goes back to the person's `place` (`restore`), and a tab the person goes to, or the
- * browser pane they click once it is no longer new, lets its browser in (`ready`). `place` follows the focus while it
- * is the person's; `drop` forgets a browser that closed. With `follow`, browsers come in as they appear and nothing
- * waits. Pure, so tests can walk every state.
+ * The steps that keep a browser an agent opens from taking the window: a browser that appears is marked (`pending`),
+ * the focus taken goes back to the person's `place` (`restore`), checked once it had time to land (`landed`), tried once
+ * more, then given up (`giveup`: the focus where it is counts as the person's). A tab the person goes to, or the browser
+ * they click, lets its browser in (`ready`); a new pane the person focuses is theirs (`claim`). `place` follows the
+ * focus while it is the person's; `drop` forgets a browser that closed. With `follow`, browsers come in as they appear
+ * and nothing waits. Pure, so tests can walk every state.
  */
-export function guardSteps({ follow = false, list, focus, place, born = {}, tabBorn = {}, now, pending = [], ready = [], settling = false }) {
+export function guardSteps({ follow = false, list, focus, place, born = {}, now, pending = [], ready = [], marked = [], claimed = [], restoring = null, restores = {}, actAt = -Infinity }) {
   const steps = [];
   const all = list ?? [];
   const here = new Set(all.map((p) => p.pane));
   for (const id of new Set([...pending, ...ready])) if (!here.has(id)) steps.push(["drop", id]);
   if (follow) {
     for (const id of pending) if (here.has(id)) steps.push(["drop", id]);
+    if (restoring) steps.push(["landed"]);
     if (focus && !samePlace(focus, place)) steps.push(["place", focus]);
     return steps;
   }
-  const marked = new Set(pending.filter((id) => here.has(id)));
-  const fresh = (id) => now - (born[id] ?? now) < FRESH_MS;
+  const waiting = new Set(pending.filter((id) => here.has(id)));
   for (const p of all) {
-    if (!isBrowserPane(p) || !fresh(p.pane) || marked.has(p.pane) || ready.includes(p.pane)) continue;
+    if (!isBrowserPane(p) || !Number.isFinite(born[p.pane] ?? now) || marked.includes(p.pane) || waiting.has(p.pane) || ready.includes(p.pane)) continue;
     steps.push(["pending", p.pane]);
-    marked.add(p.pane);
+    waiting.add(p.pane);
   }
-  if (settling || !focus) return steps;
-  const taken = takenFocus({ list: all, focus, place, born, tabBorn, now, ready });
-  if (taken === "browser") return [...steps, ["restore", place]];
-  if (taken) return steps;
-  // The focus is the person's: coming to a tab, or clicking its browser, lets that browser in.
+  if (!focus) return steps;
+  if (restoring) {
+    if (samePlace(focus, restoring.to)) return [...steps, ["landed"]];
+    const between = focus.pane === restoring.pane || focus.tab === restoring.to.tab;
+    if (between && now - restoring.at < SETTLE_MS) return steps;
+    // The person went somewhere else meanwhile: theirs, at once.
+    if (!between) return [...steps, ["landed"], ["claim", restoring.pane], ["place", focus]];
+    if (restoring.tries < 2) return [...steps, ["restore", { ...restoring, tries: restoring.tries + 1 }]];
+    return [...steps, ["giveup", restoring.pane], ["place", focus]];
+  }
+  const taken = takenFocus({ list: all, focus, place, born, now, claimed, actAt });
+  if (taken === "steal" && (restores[focus.pane] ?? 0) < MAX_RESTORES) return [...steps, ["restore", { to: place, pane: focus.pane, tries: 1 }]];
+  if (taken === "wait") return steps;
+  if (taken === "steal") steps.push(["giveup", focus.pane]);
+  // The focus is the person's: a new pane they are on is theirs, and coming to a tab, or clicking its browser, lets
+  // that browser in.
+  const bornAt = born[focus.pane] ?? now;
+  if (Number.isFinite(bornAt) && now - bornAt < CLAIM_MS && !claimed.includes(focus.pane) && taken !== "steal") steps.push(["claim", focus.pane]);
   const moved = !place || focus.tab !== place.tab || focus.space !== place.space;
-  for (const id of marked) {
+  for (const id of waiting) {
     const p = all.find((x) => x.pane === id);
     if (p.tab === focus.tab && (moved || focus.pane === id)) steps.push(["ready", id]);
   }
@@ -161,8 +189,14 @@ export function guardSteps({ follow = false, list, focus, place, born = {}, tabB
   return steps;
 }
 
-/** What `guardFocus` knows across ticks and copies of the mod: when each pane and tab appeared, and the marks. */
-const watch = () => (globalThis.cockpitBrowserWatch ??= { started: false, born: {}, tabBorn: {}, place: null, pending: {}, ready: {}, settleUntil: 0 });
+/** What `guardFocus` knows across ticks and copies of the mod: when each pane appeared, the marks and the restore. */
+const watch = () =>
+  (globalThis.cockpitBrowserWatch ??= { seeded: false, born: {}, place: null, pending: {}, ready: {}, marked: [], claimed: [], restoring: null, restores: {}, sig: null, busyUntil: 0 });
+
+/** The window as `guardFocus` last acted on it: the same one again, with nothing in flight, needs no work. */
+function signature(list, f, subject) {
+  return JSON.stringify([list.map((p) => [p.pane, p.tab, p.program?.key, p.program?.name]), placeOf(f), subject]);
+}
 
 /**
  * Runs `guardSteps` on the window as it is, in any layout: the sidebar's clock calls it ten times a second, and the
@@ -170,19 +204,27 @@ const watch = () => (globalThis.cockpitBrowserWatch ??= { started: false, born: 
  */
 export function guardFocus(now = Date.now()) {
   const w = watch();
-  const list = panes() ?? [];
+  const list = panes();
+  // Nothing is new before the window lists its panes: what the first list holds was there before cockpit looked.
+  if (!Array.isArray(list) || !list.length) return false;
   const f = focused();
-  // What is there at the first look was there before: only what appears after it is new.
-  const since = w.started ? now : -Infinity;
-  w.started = true;
-  const panesHere = new Set(list.map((p) => p.pane));
-  const tabsHere = new Set(list.map((p) => p.tab));
+  const subject = shared(CHAT_SUBJECT);
+  const sig = signature(list, f, subject);
+  if (w.seeded && sig === w.sig && !w.restoring && now >= w.busyUntil) return false;
+  w.sig = sig;
+  const since = w.seeded ? now : -Infinity;
+  const here = new Set(list.map((p) => p.pane));
   for (const p of list) {
-    w.born[p.pane] ??= since;
-    w.tabBorn[p.tab] ??= since;
+    if (p.pane in w.born) continue;
+    w.born[p.pane] = since;
+    // A new pane keeps the clock working while it can still turn out to be a steal.
+    if (w.seeded) w.busyUntil = now + CLAIM_MS;
   }
-  for (const id of Object.keys(w.born)) if (!panesHere.has(id)) delete w.born[id];
-  for (const id of Object.keys(w.tabBorn)) if (!tabsHere.has(id)) delete w.tabBorn[id];
+  w.seeded = true;
+  for (const id of Object.keys(w.born)) if (!here.has(id)) delete w.born[id];
+  w.claimed = w.claimed.filter((id) => here.has(id));
+  w.marked = w.marked.filter((id) => here.has(id));
+  for (const id of Object.keys(w.restores)) if (!here.has(id)) delete w.restores[id];
   for (const [id, at] of Object.entries(w.ready)) if (now - at > READY_MS) delete w.ready[id];
   const steps = guardSteps({
     follow: following(),
@@ -190,28 +232,39 @@ export function guardFocus(now = Date.now()) {
     focus: placeOf(f),
     place: w.place,
     born: w.born,
-    tabBorn: w.tabBorn,
     now,
     pending: Object.keys(w.pending),
     ready: Object.keys(w.ready),
-    settling: now < w.settleUntil,
+    marked: w.marked,
+    claimed: w.claimed,
+    restoring: w.restoring,
+    restores: w.restores,
+    actAt: lastAct(),
   });
   let changed = false;
   for (const [step, arg] of steps) {
     if (step === "place") w.place = arg;
-    else if (step === "restore") {
-      restore(arg, f);
-      w.settleUntil = now + SETTLE_MS;
+    else if (step === "claim") w.claimed.push(arg);
+    else if (step === "landed") w.restoring = null;
+    else if (step === "giveup") {
+      w.restoring = null;
+      w.claimed.push(arg);
+    } else if (step === "restore") {
+      restore(arg.to, f);
+      w.restoring = { ...arg, at: now };
+      w.restores[arg.pane] = (w.restores[arg.pane] ?? 0) + 1;
     } else {
       changed = true;
       delete w.pending[arg];
       if (step === "drop") delete w.ready[arg];
-      if (step === "pending") w.pending[arg] = now;
+      if (step === "pending") {
+        w.pending[arg] = now;
+        w.marked.push(arg);
+      }
       if (step === "ready") w.ready[arg] = now;
     }
   }
   // A session started while the person was elsewhere is read once the chat follows it.
-  const subject = shared(CHAT_SUBJECT);
   if (subject) clearStarted(String(subject));
   if (changed) bumpWaiting();
   return changed;
@@ -228,15 +281,16 @@ function restore(place, f) {
 }
 
 /**
- * Whether the focus in front is one a browser took and cockpit is giving back, or is about to: what follows the focus
- * (the chat's subject, the sidebar's screen, the web panel) stays where the person was meanwhile.
+ * Whether the focus in front is one an agent's split took and cockpit is giving back, or is about to: what follows the
+ * focus (the chat's subject, the sidebar's screen, the web panel) stays where the person was meanwhile. It never lasts
+ * past a restore and its one retry.
  */
 export function focusHeld(now = Date.now()) {
   const w = globalThis.cockpitBrowserWatch;
-  if (!w?.started || following()) return false;
-  if (now < w.settleUntil) return true;
-  const taken = takenFocus({ list: panes(), focus: placeOf(focused()), place: w.place, born: w.born, tabBorn: w.tabBorn, now, ready: Object.keys(w.ready) });
-  return taken === "browser" || taken === "hold";
+  if (!w?.seeded || following()) return false;
+  if (w.restoring) return true;
+  const taken = takenFocus({ list: panes(), focus: placeOf(focused()), place: w.place, born: w.born, now, claimed: w.claimed, actAt: lastAct() });
+  return taken === "steal" && (w.restores[focused()?.pane] ?? 0) < MAX_RESTORES;
 }
 
 /** The browser waiting in a tab, as its pane id, or null. */
@@ -250,14 +304,18 @@ export function waitingIn(tab) {
 /** Lets a waiting browser in: the panel opens on it once its tab is in front, which the person's click brings. */
 export function letIn(pane, now = Date.now()) {
   const w = watch();
+  noteAct(now);
   if (!(pane in w.pending)) return;
   delete w.pending[pane];
   w.ready[pane] = now;
+  w.claimed.push(pane);
   bumpWaiting();
 }
 
 /** Browsers already brought in, and when the last zoom or focus was asked: the window answers it a moment later. */
 const seen = [];
+/** How many browsers `seen` remembers: enough for every pane a window holds. */
+const SEEN_MAX = 64;
 let settlingUntil = 0;
 
 /** Runs `browserSteps` on the window as it is, in the reading layout; any other layout gets back the zoom it gave. */
@@ -286,7 +344,10 @@ export function syncBrowser(now = Date.now()) {
     pending: Object.keys(watch().pending),
   });
   for (const [step, arg] of steps) {
-    if (step === "seen") seen.push(arg);
+    if (step === "seen") {
+      seen.push(arg);
+      if (seen.length > SEEN_MAX) seen.shift();
+    }
     else if (step === "release") letIn(arg, now);
     else if (step === "open") open(tree);
     else if (step === "close") closePanel();

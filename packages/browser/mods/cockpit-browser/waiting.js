@@ -18,6 +18,25 @@ export function samePlace(a, b) {
   return a.space === b.space && a.tab === b.tab && (a.pane || b.pane ? a.pane === b.pane : a.terminal === b.terminal);
 }
 
+/**
+ * Which mark a sidebar row draws: `browser` when a browser waits in its tab, a driven session's too, else `started` for
+ * a driven session started while the person was elsewhere, else null.
+ */
+export function waitKind({ driven = false, browser = null, started = false }) {
+  if (browser) return "browser";
+  return driven && started ? "started" : null;
+}
+
+/** Notes a click or key of the person's in the mod: a focus change right after it is theirs, never given back. */
+export function noteAct(now = Date.now()) {
+  globalThis.cockpitActAt = now;
+}
+
+/** When the person last clicked or pressed a key in the mod, or -Infinity. */
+export function lastAct() {
+  return globalThis.cockpitActAt ?? -Infinity;
+}
+
 /** Marks a driven session, by its key, as started while the person was elsewhere. */
 export function markStarted(key, now = Date.now()) {
   if (!key || store().started.has(key)) return;
