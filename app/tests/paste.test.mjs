@@ -239,4 +239,13 @@ test("an image sent with a prompt is copied into the app's folder once, with its
   assert.equal(await paste.thumbnail(join(home, "gone.png"), home, run), null);
   assert.ok(paste.IMAGE_LINE.test(src) && paste.IMAGE_LINE.test("/tmp/cockpit-paste.ab12/pasted.JPG"));
   assert.ok(!paste.IMAGE_LINE.test("look at /tmp/a.png") && !paste.IMAGE_LINE.test("/tmp/notes.md"));
+  // A picture the hub wrote from a transcript, under a home folder with a space in its name, draws the same way.
+  const images = join(scratch("paste-src-"), "Maya Home", ".cache", "cockpit", "images");
+  mkdirSync(images, { recursive: true });
+  const cached = join(images, "0b1e7c9a1d2e4f3a8b4c5d6e7f8a9b0c.jpg");
+  writeFileSync(cached, "JPEG");
+  assert.ok(paste.IMAGE_LINE.test(cached));
+  const copy = await paste.thumbnail(cached, home, run);
+  assert.match(copy.rel, /^data\/cockpit\/thumbs\/\w+\.jpg$/);
+  assert.equal(readFileSync(join(home, copy.rel), "utf8"), "JPEG");
 });

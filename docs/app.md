@@ -411,7 +411,12 @@ doing, and for the providers' own logos.
   chips: dropped on the box, chosen from its +, or pasted with ⌘V when the clipboard holds an image (`paste.js`: the
   system's own tool, osascript or wl-paste or xclip, writes it to a new file only its owner reads, at most 20 MB, and
   deletes this person's pastes older than a day); a held ⌘V pastes once, a paste with no image does nothing, and one
-  that fails says so above the box. The box holds several lines (⇧⏎ starts one, up
+  that fails says so above the box. The images sent with a prompt show as pictures above its bubble: each line that is
+  an image's path alone (`IMAGE_LINE`) is copied into the app's folder and drawn. Claude Code and Codex turn an
+  attached image into an `[Image #N]` placeholder and keep the picture in the transcript as base64, so the hub's chat
+  read (`core/src/images.rs`) writes each once to `~/.cache/cockpit/images/`, named by a hash of its data, owner-only
+  and at most 20 MB (files unread for a week go), and puts its path on its own line where the placeholder stood.
+  The box holds several lines (⇧⏎ starts one, up
   to eight show); ⏎ answers a question, else sends through `queue tell` (now when the agent is free, queued after the others while it works; a driven session
   through `session deliver`); the words leave the box once the hub took them, refused they stay with "Not sent ·
   Retry". The queued prompts sit above the box (edit, move up, send now, take back), a paused queue says why with
