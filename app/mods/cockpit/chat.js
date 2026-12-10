@@ -23,6 +23,7 @@ import { showWhere } from "./projects.js";
 import { windowsWords, forAccount } from "./usage.js";
 import { Started } from "./doctor.js";
 import { ChatStart } from "./chatstart.js";
+import { shiftEnter, nestEdit } from "./chat-lists.js";
 import { modelName, pickChips, modeOf, modeChoices, unaskedModes, asksLess, nextMode } from "./picks.js";
 import { statusMark } from "./chat-top.js";
 import { hint, keyText, panelFollows } from "./commands.js";
@@ -407,6 +408,7 @@ export default class Chat {
     // Emptied, the box holds the person's words again. Each change draws the hints again, and with them the keys.
     this.input.on("change", (_e, cx) => {
       if (!this.input.value().trim()) this.typedOutside = null;
+      this.nestList();
       this.mirrorSync(cx);
       cx.notify();
     });
@@ -1361,9 +1363,32 @@ export default class Chat {
     return out;
   }
 
-  /** The box's own submit: ⏎ sends what is typed without the new line the box just put in; ⇧⏎ is a new line. */
+  /** Applies a list edit (chat-lists.js) as a small replace, so undo keeps its steps, and remembers the text it left. */
+  listEdit(edit) {
+    if (!edit) return;
+    this.input.set_selected_range({ start: edit.from, end: edit.to });
+    this.input.replace(edit.insert);
+    this.input.set_selected_range({ start: edit.cursor, end: edit.cursor });
+    this.listText = this.input.value();
+  }
+
+  /** After a change: a list line the person just nested or lifted by typing spaces gets its marker to match. */
+  nestList() {
+    if (!this.multiLine) return;
+    const text = this.input.value();
+    const before = this.listText ?? "";
+    this.listText = text;
+    const at = this.input.selected_range?.()?.end;
+    if (at !== undefined) this.listEdit(nestEdit(before, text, at));
+  }
+
+  /** The box's own submit: ⏎ sends what is typed without the new line the box just put in; ⇧⏎ continues a list or is a new line. */
   submitted(e, cx) {
-    if (e?.shift) return;
+    if (e?.shift) {
+      const at = this.multiLine ? this.input.selected_range?.()?.end : undefined;
+      if (at !== undefined) this.listEdit(shiftEnter(this.input.value(), at));
+      return;
+    }
     if (this.multiLine) {
       const typed = this.input.value();
       if (typed.endsWith("\n")) this.input.set_value(typed.slice(0, -1));
