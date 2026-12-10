@@ -11,7 +11,7 @@ import * as hub from "./hub.js";
 import * as fresh from "./fresh.js";
 import { keyedItems } from "./person.js";
 import { layoutName, nodeOf } from "./screens.js";
-import { PANEL_FULL_COMMAND, fullLook, isFull } from "./panel-full.js";
+import { PANEL_FULL_COMMAND, PANEL_CLOSE_COMMAND, CLOSE_LOOK, fullLook, isFull } from "./panel-full.js";
 import { MOD } from "./mod.js";
 
 /** When this desk first drew each list of sources, to word ages by the hub's clock. */
@@ -555,15 +555,18 @@ export function ActionBar(actions, { id = "actions" } = {}) {
 }
 
 /**
- * The side panel's full-width toggle for a panel view's header, as a list to pass to `children`: one button running
- * ⌃⌘0's command, or nothing where the layout has no side panel (a package's own copy).
+ * The side panel's buttons for a panel view's header, as a list to pass to `children`: the full-width toggle running
+ * ⌃⌘0's command, then a close button (`<id>-close`) unless the view draws its own (`close: false`); nothing where the
+ * layout has no side panel (a package's own copy).
  */
-export function PanelFull(id) {
+export function PanelFull(id, { close = true } = {}) {
   const tree = layout();
   const panel = nodeOf("panel", tree);
   if (!panel) return [];
   const look = fullLook(isFull(panel, nodeOf("view", tree)));
-  return [Button(id, { icon: look.icon, variant: "ghost", size: "icon-sm", tooltip: look.tooltip, onClick: () => run(PANEL_FULL_COMMAND, {}) })];
+  const full = Button(id, { icon: look.icon, variant: "ghost", size: "icon-sm", tooltip: look.tooltip, onClick: () => run(PANEL_FULL_COMMAND, {}) });
+  if (!close) return [full];
+  return [full, Button(`${id}-close`, { icon: CLOSE_LOOK.icon, variant: "ghost", size: "icon-sm", tooltip: CLOSE_LOOK.tooltip, onClick: () => run(PANEL_CLOSE_COMMAND, {}) })];
 }
 
 /** An app's header: icon tile, title and description, actions on the right. */

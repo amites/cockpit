@@ -633,7 +633,9 @@ layout in shared `cockpit.panel.full` (420px when none was kept). The same toggl
 each panel view cockpit draws (Documents, Review, the runbook, Files, Git, Search and the editor), `PanelFull` in
 `ui.js`, which runs `cockpit.panel-full` so the key, the activity bar and the headers stay in step: a maximize icon,
 "Fill the window (⌃⌘0)", while the panel sits beside the agent, a minimize icon, "Back to its size (⌃⌘0)", while it
-fills the window (`panel-full.js`). Herdr's own Files and Changes, the browser and the terminal-browser draw no header
+fills the window (`panel-full.js`). Beside it an × closes the side panel (`cockpit.panel-close`, the agent's view coming
+back first when the panel filled the window); the editor keeps its own ×, which gives the panel back to what it showed
+before the file. Herdr's own Files and Changes, the browser and the terminal-browser draw no header
 of cockpit's, so there the activity bar's button does it.
 
 **The box** carries what the agent may do and which model answers it, both read from the session and set on it:
