@@ -9,7 +9,7 @@ import { h_flex, v_flex, Scrollbar, InputState, Input } from "gpui-base";
 import { exec, watchFolder, shared, setShared, settings, window as win } from "herdr";
 import * as hub from "./hub.js";
 import { windowHidden } from "./front.js";
-import { tokens, TEXT, RADIUS, Icon, Button, Empty, Skeleton, Toaster, AlertDialog, SearchField, openMenu, dragPaths } from "./ui.js";
+import { tokens, TEXT, RADIUS, Icon, Button, Empty, Skeleton, Toaster, AlertDialog, SearchField, openMenu, dragPaths, PanelFull } from "./ui.js";
 import { openCode, openOutside, CODE_PANEL, REVEAL, askTarget } from "./code.js";
 import { where, whereKey, reposOf, statusOf } from "./projects.js";
 import { projectFiles, forgetListing } from "./goto.js";
@@ -441,6 +441,25 @@ export default class Files {
   // -------------------------------------------------------------------------------------------------------------------
   // Drawing
 
+  /** The panel's header: its name, the folder, its actions and the full panel toggle. `shown` is the file in the editor. */
+  header(k, shown) {
+    return h_flex()
+      .h(42)
+      .flex_none()
+      .pl(14)
+      .pr(6)
+      .gap(4)
+      .items_center()
+      .border_b_1()
+      .border_color(k.border)
+      .child(div().font_semibold().child("Files"))
+      .child(div().flex_1().min_w(0).pl(4).truncate().text_size(TEXT.xs).text_color(k.dim).child(this.root ? this.root.split("/").pop() : ""))
+      .child(Button("files-new", { icon: "file-plus", variant: "ghost", size: "icon-sm", tooltip: "New file", onClick: (_e, cx) => this.root && this.startNaming("file", this.root, cx) }))
+      .child(Button("files-reveal", { icon: "scan-eye", variant: "ghost", size: "icon-sm", tooltip: "Show the file open in the editor", onClick: (_e, cx) => shown && this.reveal(shown, cx) }))
+      .child(Button("files-search", { icon: "search", variant: "ghost", size: "icon-sm", tooltip: "Search the project  ⌘⇧F", onClick: () => openPanel("search") }))
+      .children(PanelFull("files-full"));
+  }
+
   render(cx) {
     const k = tokens();
     const reveal = shared(REVEAL);
@@ -547,22 +566,7 @@ export default class Files {
           cx.notify();
         }
       })
-      .child(
-        h_flex()
-          .h(42)
-          .flex_none()
-          .pl(14)
-          .pr(6)
-          .gap(4)
-          .items_center()
-          .border_b_1()
-          .border_color(k.border)
-          .child(div().font_semibold().child("Files"))
-          .child(div().flex_1().min_w(0).pl(4).truncate().text_size(TEXT.xs).text_color(k.dim).child(this.root ? this.root.split("/").pop() : ""))
-          .child(Button("files-new", { icon: "file-plus", variant: "ghost", size: "icon-sm", tooltip: "New file", onClick: (_e, cx) => this.root && this.startNaming("file", this.root, cx) }))
-          .child(Button("files-reveal", { icon: "scan-eye", variant: "ghost", size: "icon-sm", tooltip: "Show the file open in the editor", onClick: (_e, cx) => shown && this.reveal(shown, cx) }))
-          .child(Button("files-search", { icon: "search", variant: "ghost", size: "icon-sm", tooltip: "Search the project  ⌘⇧F", onClick: () => openPanel("search") })),
-      )
+      .child(this.header(k, shown))
       .child(h_flex().flex_none().px(8).py(6).child(SearchField(this.filter, { active: Boolean(this.filter.value()) })))
       .child(
         div()

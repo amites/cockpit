@@ -9,7 +9,7 @@ import { h_flex, v_flex, Input, InputState, v_virtual_list, VirtualListScrollHan
 import { exec, readTextFile, settings, shared, setShared } from "herdr";
 import * as hub from "./hub.js";
 import { windowHidden } from "./front.js";
-import { tokens, alpha, TEXT, RADIUS, Icon, Button, Spinner, Empty, Avatar, Hover, Toaster, AlertDialog, Skeleton, Overline, openMenu, followDrag, dragPaths } from "./ui.js";
+import { tokens, alpha, TEXT, RADIUS, Icon, Button, Spinner, Empty, Avatar, Hover, Toaster, AlertDialog, Skeleton, Overline, openMenu, followDrag, dragPaths, PanelFull } from "./ui.js";
 import { Pills } from "./pills.js";
 import { READ, where, whereKey, reposOf } from "./projects.js";
 import { LOG_FORMAT, REF_FORMAT, parseLog, lanes, parseRefs, parseStatus, parseNumstat, hunkPatch, shortAgo, parseStashes, stamp } from "./gitlog.js";
@@ -440,7 +440,8 @@ export default class Git {
       .when(this.loading && !this.busy, (e) => e.child(Spinner({ size: 12, color: k.dim })))
       .child(sync("fetch", "refresh-cw", 0, "Fetch"))
       .child(sync("pull", "arrow-down", s?.behind ?? 0, s?.behind ? `Pull ${s.behind} commit${s.behind === 1 ? "" : "s"} (fast-forward only)` : "Pull (fast-forward only)"))
-      .child(sync("push", "arrow-up", s?.ahead ?? 0, s?.upstream ? (s.ahead ? `Push ${s.ahead} commit${s.ahead === 1 ? "" : "s"}` : "Push") : "Push and track on origin"));
+      .child(sync("push", "arrow-up", s?.ahead ?? 0, s?.upstream ? (s.ahead ? `Push ${s.ahead} commit${s.ahead === 1 ? "" : "s"}` : "Push") : "Push and track on origin"))
+      .children(PanelFull("git-full"));
   }
 
   switcher(k) {
