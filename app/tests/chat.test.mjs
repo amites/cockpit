@@ -569,6 +569,9 @@ test("the chat's keys are bindings of its own context, so the box's Tab, ⏎ and
   assert.deepEqual(flags({ front: false, hints: true, question: true, live: true, closes: true }), [], "behind another screen, none");
   assert.deepEqual(flags({ front: false, confirm: true }), ["chat_escape"]);
   assert.deepEqual(flags({ holds: false, hints: true, question: true, live: true, closes: true }), [], "the palette or a menu over it has the keyboard: none");
+  assert.deepEqual(flags({ indents: true }), ["chat_tab", "chat_cycle", "chat_complete"], "a box that would indent: Tab and ⇧⇥ stay the chat's");
+  assert.deepEqual(flags({ indents: true, confirm: true }), ["chat_tab", "chat_cycle", "chat_escape"], "even under a confirm, the Markdown box never indents");
+  assert.deepEqual(flags({ indents: true, front: false }), [], "behind another screen, none");
 });
 
 test("a chat key pressed for real takes the chat's path: Tab to the card, ⇧⇥ once per press, ⏎ completing and never sending", async () => {

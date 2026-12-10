@@ -238,6 +238,14 @@ pub const ALL: &[Setting] = &[
         ),
         "1.3.0",
     ),
+    toggle(
+        "chat.markdownBox",
+        "Chat",
+        "Color Markdown in the chat box",
+        "In Cockpit Chat, the box colors Markdown as you type (code, lists, bold, italic, links, headings) and hides no \
+         character; it needs a Herdr with the Editor widget.",
+        false,
+    ),
     choice(
         "agents.pace",
         "Usage",
