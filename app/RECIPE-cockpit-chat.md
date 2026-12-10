@@ -69,6 +69,11 @@ Left to right, then top to bottom. Colours come from the layout's own theme (`co
 - The box continues Markdown lists: ⇧⏎ after `- foo` or `2. foo` starts the next item (on an empty item it ends the list),
   and typing two spaces before an item or after a fresh marker nests it, a numbered one restarting at 1 and lifting it
   back resuming its level's numbering. Tab stays the chat's; pasted text is never rewritten.
+- `chat.markdownBox` on makes the box Herdr's Editor in Markdown mode (`chatbox.js`): inline code, list markers, bold,
+  italic, links and headings take the theme's colors as you type, and no character is hidden. It has no line numbers,
+  folding or placeholder of its own: the chat draws the placeholder over it, sizes it from its lines (one to eight,
+  wraps guessed from the width), keeps ⏎ and Tab its own so neither inserts, and makes it again with the same text and
+  cursor when the theme changes. A Herdr without the Editor keeps the Textarea; off, nothing changes.
 - What you send leaves the box once the hub took it ("Sending…" until then); refused, it stays with "Not sent · Retry".
   The queued prompts sit above the box, a paused queue says why with Resume, and Stop ends a turn. With the hub down
   it says so with Start it, and comes back by itself.
