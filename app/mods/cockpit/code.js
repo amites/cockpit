@@ -16,21 +16,29 @@ import * as hub from "./hub.js";
 import { take } from "./person.js";
 import { tokens, alpha, TEXT, RADIUS, Icon, Button, TextField, Toaster, Toggle, Skeleton, Empty, openMenu, PanelFull } from "./ui.js";
 import { layoutName, CHAT_SUBJECT } from "./screens.js";
-import { lent, panelOpen } from "./commands.js";
+import { lent, panelOpen, keepPanel, PANEL_SUBJECT, PANEL_SUBJECTS } from "./commands.js";
 import { findNode, openPanel, closePanel } from "./status.js";
 import { LANG } from "./codeblock.js";
 import { editor as editorName, editorLabel } from "./editor.js";
 import { offsetOf, lineAt, lineSpan, tabLabels, findAll, nearest, lineChanges, PAIRS, continueList, commentOf, toggleComment, moveLines, facts, editorconfig } from "./editing.js";
 import { bytes } from "./diff.js";
 import { MOD } from "./mod.js";
+import { keepBuffer, readBuffer, dropBuffers, validRef } from "./unsaved.js";
 
 const MD = /\.(md|markdown|mdx)$/i;
 // A Herdr without ScrollHandle still draws the tabs; the one shown is then not scrolled to.
 const ScrollHandle = base.ScrollHandle ?? null;
 const MAX_EDIT = 400_000;
 const MD_NEXT = { split: "preview", preview: "edit", edit: "split" };
+const MD_TABS = [
+  { mode: "preview", label: "Rendered", tip: "The Markdown as it reads" },
+  { mode: "edit", label: "Raw", tip: "The source, to edit" },
+  { mode: "split", label: "Split", tip: "Source and rendered side by side" },
+];
 /** The most tabs open at once: opening one more closes the oldest saved one. */
 const MAX_TABS = 12;
+/** The most other chat subjects whose side-panel documents stay open; older ones keep only what shared state holds. */
+const MAX_AWAY = 12;
 /** Replace all asks first past this many matches. */
 const CONFIRM_ALL = 20;
 
@@ -108,8 +116,10 @@ export async function askTarget(terminal = null) {
 }
 
 export default class Code {
-  init(p) {
+  init(p, cx) {
     const given = p ?? props() ?? {};
+    // The copy's context, for writing unsaved text out (unsaved.js) from where no context is at hand.
+    this.cx = cx ?? null;
     this.terminal = given.terminal ?? null;
     this.tab = given.tab ?? null;
     // The side panel's copy follows whichever file was opened last, and keeps the others open as tabs.
@@ -119,6 +129,15 @@ export default class Code {
     this.docs = new Map();
     this.tabs = (shared(TABS)?.[this.key] ?? []).filter((t) => t?.file).map((t) => ({ file: filePath(t.file), temporary: Boolean(t.temporary) }));
     this.active = this.tabs.length ? this.tabs[this.tabs.length - 1].file : null;
+    // In Cockpit Chat the side panel's tabs are the chat subject's: the subject they belong to, and every other one's,
+    // open documents and unsaved edits included, kept for when it comes back. A copy made anew takes up the subject's
+    // own tabs from shared state, and the text of its unsaved ones from the files it names.
+    this.subject = this.panel && layoutName() === "cockpit-chat" ? (shared(PANEL_SUBJECT) ?? null) : null;
+    this.away = new Map();
+    this.buffers = new Map();
+    // Before any subject kept a panel, the copy keeps the tabs the side panel had.
+    const all = shared(PANEL_SUBJECTS) ?? {};
+    if (this.subject !== null && Object.keys(all).length) this.takeKept(all[this.subject] ?? null);
     if (!this.panel && given.file) this.add({ file: given.file, line: given.line ?? null, col: given.col ?? null, temporary: false });
     this.toasts = new Toaster();
     this.ask = InputState.new({ placeholder: "What should change? Start with 12-18: to point at lines" });
@@ -135,8 +154,14 @@ export default class Code {
   }
 
   close() {
+    // Unsaved edits outlive the copy: the subject's text, written out a moment after each edit, is there for the next;
+    // a write landing after this names its files in shared state alone.
+    this.keepSubject();
+    this.closed = true;
     for (const d of this.docs.values()) d.code?.release();
     this.docs.clear();
+    for (const kept of this.away?.values() ?? []) for (const d of kept.docs.values()) d.code?.release();
+    this.away?.clear();
     this.watching = null;
   }
 
@@ -177,10 +202,116 @@ export default class Code {
   drop(file) {
     this.docs.get(file)?.code?.release();
     this.docs.delete(file);
+    // A tab closed takes its unsaved text kept for it along, whether or not the file was loaded again.
+    this.buffers?.delete(file);
   }
 
   keep() {
     setShared(TABS, { ...(shared(TABS) ?? {}), [this.key]: this.tabs.map((t) => ({ file: t.file, temporary: t.temporary })) });
+    this.keepSubject();
+  }
+
+  /**
+   * Puts a chat subject's side-panel tabs in shared state (commands.js `keepPanel`): the files open, the one shown, and
+   * for each unsaved one the ref of the files its text is written to (unsaved.js), loaded again or not yet. Text that
+   * changed is written out under a new ref, and the ref it replaces, or one of a tab closed or saved, is removed.
+   * `newest: false` leaves the subject where it is in the order the latest are kept by.
+   */
+  keepSubject(subject = this.subject, set = this, { newest = true } = {}) {
+    if (!this.panel || subject === null || subject === undefined) return;
+    this.stored ??= new Map();
+    const dirty = [];
+    const open = new Set();
+    for (const d of set.docs.values()) {
+      if (!d.dirty || !d.code || d.readonly) continue;
+      const name = `${subject}\n${d.file}`;
+      const text = d.code.value();
+      open.add(name);
+      let kept = this.stored.get(name);
+      if (!kept || kept.text !== text || kept.original !== d.original) {
+        // The ref before stays named until the new one is written.
+        kept = { text, original: d.original, ref: kept?.ref ?? null };
+        this.stored.set(name, kept);
+        this.writeOut(subject, d.file, name, kept);
+      }
+      if (kept.ref) dirty.push({ file: d.file, ref: kept.ref });
+    }
+    for (const name of [...this.stored.keys()]) if (name.startsWith(`${subject}\n`) && !open.has(name)) this.stored.delete(name);
+    for (const [file, b] of set.buffers ?? []) if (validRef(b?.ref) && !dirty.some((x) => x.file === file)) dirty.push({ file, ref: b.ref });
+    const fields = { tabs: set.tabs.map((t) => ({ file: t.file, temporary: t.temporary })), active: set.active ?? null, dirty };
+    const before = shared(PANEL_SUBJECTS)?.[subject] ?? null;
+    const was = { tabs: before?.tabs ?? [], active: before?.active ?? null, dirty: before?.dirty ?? [] };
+    if (JSON.stringify(was) !== JSON.stringify(fields)) keepPanel(subject, fields, { newest });
+    dropBuffers(was.dirty.map((b) => b?.ref).filter((ref) => ref && !dirty.some((x) => x.ref === ref)));
+  }
+
+  /**
+   * Writes one unsaved text out (unsaved.js), then names it for its subject in place of the ref before; one edited
+   * again, saved or closed meanwhile leaves its new files removed. With no context yet, it stays in memory.
+   */
+  writeOut(subject, file, name, kept) {
+    if (!this.cx?.spawn) return;
+    const live = Object.values(shared(PANEL_SUBJECTS) ?? {}).flatMap((e) => (e?.dirty ?? []).map((b) => b?.ref)).filter(Boolean);
+    this.cx.spawn(async (cx) => {
+      const ref = await keepBuffer(name, kept.text, kept.original, live);
+      if (!ref) {
+        // Not written out: the editor says so, and the documents are never let go (`followSubject`).
+        kept.failed = true;
+        return cx.notify?.();
+      }
+      if (this.stored?.get(name) !== kept) return dropBuffers([ref]);
+      kept.ref = ref;
+      const set = this.closed ? null : subject === this.subject ? this : this.away?.get(subject);
+      if (set) this.keepSubject(subject, set, { newest: false });
+      else this.editKept(subject, (e) => ({ dirty: [...(e.dirty ?? []).filter((b) => b.file !== file), { file, ref }] }));
+      cx.notify?.();
+    });
+  }
+
+  /** Changes a subject's kept panel when its documents are no longer open here, its place in the order kept. */
+  editKept(subject, change) {
+    const before = shared(PANEL_SUBJECTS)?.[subject];
+    if (!before) return;
+    const fields = change(before);
+    keepPanel(subject, fields, { newest: false });
+    const now = fields.dirty ?? before.dirty ?? [];
+    dropBuffers((before.dirty ?? []).map((b) => b?.ref).filter((ref) => ref && !now.some((b) => b.ref === ref)));
+  }
+
+  /** Takes up a subject's tabs from shared state: unsaved text comes back as each file loads (`unsaved`). */
+  takeKept(kept) {
+    this.tabs = (kept?.tabs ?? []).filter((t) => t?.file).map((t) => ({ file: filePath(t.file), temporary: Boolean(t.temporary) }));
+    this.buffers = new Map((kept?.dirty ?? []).filter((b) => b?.file && validRef(b.ref)).map((b) => [filePath(b.file), { file: filePath(b.file), ref: b.ref }]));
+    for (const file of this.buffers.keys()) {
+      const tab = this.tabs.find((t) => t.file === file);
+      if (tab) tab.temporary = false;
+      else this.tabs.push({ file, temporary: false });
+    }
+    this.docs = new Map();
+    this.active = this.tabs.some((t) => t.file === kept?.active) ? kept.active : (this.tabs.at(-1)?.file ?? null);
+    // The file it opened last is in its tabs already: it is not opened again.
+    this.shownAt = kept?.code ? `${kept.code.at}|${kept.code.file}` : null;
+    this.terminal = kept?.code?.terminal ?? this.terminal ?? null;
+  }
+
+  /**
+   * A file's unsaved text kept in files, back in its editor as unsaved, against the text it was edited from; a file
+   * that moved on since gets the bar offering it, unless a close is being asked about.
+   */
+  unsaved(d, disk, b) {
+    const ref = this.buffers?.get(d.file)?.ref;
+    if (!ref || !d.code || d.readonly) return;
+    this.buffers.delete(d.file);
+    if (!b) return this.keepSubject();
+    // Its files stay its own: the same text is not written again.
+    this.stored ??= new Map();
+    this.stored.set(`${this.subject}\n${d.file}`, { text: b.text, original: b.original, ref });
+    d.original = b.original;
+    d.code.set_value(b.text);
+    d.dirty = b.text !== b.original;
+    d.facts = facts(b.text);
+    if (disk !== b.original && d.notice?.kind !== "closing") d.notice = { kind: "changed", text: disk };
+    this.keepSubject();
   }
 
   show(file, cx) {
@@ -194,9 +325,10 @@ export default class Code {
   /** Closes a tab; one with unsaved edits asks first, unless `force`. */
   closeTab(file, cx, force = false) {
     const d = this.docs.get(file);
-    if (d?.dirty && !force) {
+    // Unsaved text not loaded again yet counts as unsaved.
+    if ((d?.dirty || (!d?.code && this.buffers?.has(file))) && !force) {
       this.active = file;
-      d.notice = { kind: "closing" };
+      this.doc(file).notice = { kind: "closing" };
       return cx.notify();
     }
     const at = this.tabs.findIndex((t) => t.file === file);
@@ -243,7 +375,13 @@ export default class Code {
       const text = await readTextFile(d.file).catch(() => null);
       if (text === null) d.error = "gone";
       else if (text.includes("\0")) d.error = "binary";
-      else this.fill(d, text, cx);
+      else {
+        const asked = d.notice;
+        this.fill(d, text, cx);
+        if (asked?.kind === "closing") d.notice = asked;
+        const ref = this.buffers?.get(d.file)?.ref;
+        if (ref) this.unsaved(d, text, await readBuffer(ref));
+      }
       this.watch(cx);
       this.readHead(d, cx);
       this.readIndent(d, cx);
@@ -335,6 +473,8 @@ export default class Code {
     cx.timer.after(300, (cx) => {
       if (d.seq !== seq) return;
       this.mark(d);
+      // The side panel's unsaved text is kept a moment after the last key, so a copy made anew gets it back.
+      if (this.docs.get(d.file) === d) this.keepSubject();
       cx.notify();
     });
   }
@@ -361,22 +501,8 @@ export default class Code {
             };
             if (this.watching !== dirs) return;
             for (const d of this.docs.values()) {
-              if (dirOf(d.file) !== dir || this.saving === d.file || !changed.some((p) => bare(p) === bare(d.file) || bare(p) === bare(dir))) continue;
-              const text = await readTextFile(d.file).catch(() => null);
-              if (text === null) {
-                d.notice = { kind: "gone" };
-                continue;
-              }
-              if (!d.code || text === d.original) continue;
-              if (d.dirty) d.notice = { kind: "changed", text };
-              else {
-                const sel = d.code.selected_range?.();
-                d.original = text;
-                d.code.set_value(text);
-                d.dirty = false;
-                if (sel && d.code.set_selected_range) d.code.set_selected_range({ start: Math.min(sel.start, text.length), end: Math.min(sel.end, text.length) });
-                this.readHead(d, cx);
-              }
+              if (dirOf(d.file) !== dir || d.saving || !changed.some((p) => bare(p) === bare(d.file) || bare(p) === bare(dir))) continue;
+              await this.reread(d, cx);
             }
             cx.notify();
           }
@@ -387,10 +513,31 @@ export default class Code {
     }
   }
 
+  /** Takes up a file's text on disk: the editor's own when nothing is unsaved, else a bar offering it. */
+  async reread(d, cx) {
+    const text = await readTextFile(d.file).catch(() => null);
+    if (text === null) {
+      d.notice = { kind: "gone" };
+      return;
+    }
+    if (!d.code || text === d.original) return;
+    if (d.dirty) d.notice = { kind: "changed", text };
+    else {
+      const sel = d.code.selected_range?.();
+      d.original = text;
+      d.code.set_value(text);
+      d.dirty = false;
+      if (sel && d.code.set_selected_range) d.code.set_selected_range({ start: Math.min(sel.start, text.length), end: Math.min(sel.end, text.length) });
+      this.readHead(d, cx);
+    }
+  }
+
   save(cx, d = this.current()) {
-    if (!d?.code || d.readonly || !d.dirty || this.saving) return;
+    if (!d?.code || d.readonly || !d.dirty || d.saving) return;
     const text = d.code.value();
-    this.saving = d.file;
+    // The save belongs to this document of this subject, whichever one is in front when it lands.
+    const subject = this.subject;
+    d.saving = true;
     cx.spawn(async (cx) => {
       try {
         await writeTextFile(d.file, text, d.original);
@@ -398,18 +545,48 @@ export default class Code {
         d.dirty = false;
         if (d.notice?.kind === "closing") {
           d.notice = null;
-          this.closeTab(d.file, cx, true);
+          this.closeDoc(subject, d, cx);
         }
       } catch (e) {
         const now = await readTextFile(d.file).catch(() => null);
         if (now !== null && now !== d.original) d.notice = { kind: "changed", text: now };
         else this.toasts.push(cx, "Not saved", { kind: "error", description: String(e?.message ?? e) });
       } finally {
-        this.saving = null;
+        d.saving = false;
+        const away = subject === this.subject ? null : this.away?.get(subject);
+        if (away) this.keepSubject(subject, away, { newest: false });
+        else if (subject === this.subject) this.keepSubject();
+        // Its subject's documents let go meanwhile: the text saved is no longer kept as unsaved.
+        else if (!d.dirty) {
+          this.stored?.delete(`${subject}\n${d.file}`);
+          this.editKept(subject, (e) => ({ dirty: (e.dirty ?? []).filter((b) => b.file !== d.file) }));
+        }
         cx.notify();
       }
     });
     cx.notify();
+  }
+
+  /** Closes a document's tab in the subject it belongs to, the one in front or one put away; never another's. */
+  closeDoc(subject, d, cx) {
+    if (subject === this.subject) {
+      if (this.docs.get(d.file) === d) this.closeTab(d.file, cx, true);
+      return;
+    }
+    const away = this.away?.get(subject);
+    if (!away) {
+      const tabs = (shared(PANEL_SUBJECTS)?.[subject]?.tabs ?? []).filter((t) => t.file !== d.file);
+      this.editKept(subject, (e) => ({ tabs, active: e.active === d.file ? (tabs.at(-1)?.file ?? null) : e.active, dirty: (e.dirty ?? []).filter((b) => b.file !== d.file) }));
+      return;
+    }
+    if (away.docs.get(d.file) !== d) return;
+    const at = away.tabs.findIndex((t) => t.file === d.file);
+    if (at >= 0) away.tabs.splice(at, 1);
+    away.docs.delete(d.file);
+    away.buffers?.delete(d.file);
+    d.code?.release();
+    if (away.active === d.file) away.active = away.tabs[Math.min(Math.max(at, 0), away.tabs.length - 1)]?.file ?? null;
+    this.keepSubject(subject, away, { newest: false });
   }
 
   current() {
@@ -709,6 +886,45 @@ export default class Code {
     if (me) run("pane.close", { pane: me });
   }
 
+  /**
+   * Another chat subject in front of Cockpit Chat (commands.js `panelFollows`) puts the side panel's tabs away with
+   * the one before, open documents and unsaved edits as they were, and brings back the newcomer's: the ones it left
+   * in this run of the window, else the files it had open, else none. Files that changed on disk meanwhile are read
+   * again, as the watch would have.
+   */
+  followSubject(cx) {
+    const key = this.panel && layoutName() === "cockpit-chat" ? (shared(PANEL_SUBJECT) ?? null) : null;
+    if (key === null || key === this.subject) return;
+    this.away ??= new Map();
+    if (this.subject !== null && this.subject !== undefined) {
+      const set = { tabs: this.tabs, docs: this.docs, active: this.active, shownAt: this.shownAt, terminal: this.terminal, buffers: this.buffers ?? new Map() };
+      this.keepSubject(this.subject, set);
+      this.away.set(this.subject, set);
+      // The subjects away longest let their documents go, once what they have unsaved is written out (unsaved.js),
+      // to be read back on return; one whose text is still being written keeps its documents until it is.
+      const written = (old, gone) => [...gone.docs.values()].every((d) => !d.dirty || !d.code || d.readonly || (this.stored?.get(`${old}\n${d.file}`)?.ref && this.stored.get(`${old}\n${d.file}`).text === d.code.value()));
+      for (const [old, gone] of [...this.away].slice(0, Math.max(0, this.away.size - MAX_AWAY))) {
+        this.keepSubject(old, gone, { newest: false });
+        if (!written(old, gone)) continue;
+        for (const d of gone.docs.values()) d.code?.release();
+        this.away.delete(old);
+      }
+    }
+    this.subject = key;
+    const back = this.away.get(key);
+    this.away.delete(key);
+    if (back) {
+      ({ tabs: this.tabs, docs: this.docs, active: this.active, shownAt: this.shownAt, terminal: this.terminal, buffers: this.buffers } = back);
+      for (const d of this.docs.values()) if (d.code) cx.spawn(async (cx) => (await this.reread(d, cx), cx.notify()));
+    } else this.takeKept(shared(PANEL_SUBJECTS)?.[key] ?? null);
+    this.matches = [];
+    this.at = -1;
+    this.asking = false;
+    this.watching = null;
+    if (this.tabs.length) this.watch(cx);
+    this.keep();
+  }
+
   /** The file opened last: the side panel's copy takes it up from shared state, an editor pane from its tab's. */
   follow() {
     const spec = this.panel ? shared(CODE_PANEL) : shared(CODE_NEXT);
@@ -833,11 +1049,26 @@ export default class Code {
       )
       .when(!narrow, (e) => e.child(h_flex().gap(4).items_center().text_size(TEXT.xs).text_color(k.mutedFg).child("Wrap").child(Toggle("code-wrap", this.wrap, (cx) => this.toggleWrap(cx), { tooltip: "Wrap long lines" }))))
       .child(Button("code-find", { icon: "search", variant: this.finding ? "secondary" : "ghost", size: "icon-sm", tooltip: "Find  ⌘F", onClick: (_e, cx) => (this.finding ? this.closeFind(cx) : this.openFind(cx)) }))
-      .when(md, (e) => e.child(Button("code-md", { icon: d.mdMode === "preview" ? "pencil" : "eye", variant: "ghost", size: "icon-sm", tooltip: `${{ split: "Side by side", preview: "Preview", edit: "Source" }[d.mdMode]}  ⌘⇧V`, onClick: (_e, cx) => ((d.mdMode = MD_NEXT[d.mdMode]), cx.notify()) })))
+      .when(md, (e) => e.child(this.mdTabs(d, k, narrow)))
       .child(Button("code-ask", { icon: "message-square", variant: this.asking ? "secondary" : "ghost", size: "icon-sm", tooltip: "Ask the agent about this file, or the lines selected  ⌘⇧A", onClick: (_e, cx) => (this.asking ? ((this.asking = false), cx.notify()) : this.askAbout(cx)) }))
-      .child(Button("code-save", { label: this.saving ? "Saving…" : "Save", size: "sm", variant: d?.dirty ? "default" : "ghost", disabled: !d?.dirty || d?.readonly, tooltip: "Save  ⌘S", onClick: (_e, cx) => this.save(cx) }))
+      .child(Button("code-save", { label: d?.saving ? "Saving…" : "Save", size: "sm", variant: d?.dirty ? "default" : "ghost", disabled: !d?.dirty || d?.readonly, tooltip: "Save  ⌘S", onClick: (_e, cx) => this.save(cx) }))
       .children(this.panel ? PanelFull("code-full") : [])
       .child(Button("code-close", { icon: "x", variant: "ghost", size: "icon-sm", tooltip: "Close the editor", onClick: () => this.closePane() }));
+  }
+
+  /**
+   * Markdown's views as tabs: Rendered, Raw (the editable source) and, where there is room for both, Split. ⌘⇧V still
+   * steps through them.
+   */
+  mdTabs(d, k, narrow) {
+    const tabs = MD_TABS.filter((t) => !narrow || t.mode !== "split" || d.mdMode === "split");
+    return h_flex()
+      .flex_none()
+      .gap(2)
+      .p(2)
+      .rounded(RADIUS.md)
+      .bg(k.muted)
+      .children(tabs.map((t) => Button(`code-md-${t.mode}`, { label: t.label, size: "sm", variant: d.mdMode === t.mode ? "secondary" : "ghost", tooltip: `${t.tip}  ⌘⇧V`, onClick: (_e, cx) => ((d.mdMode = t.mode), cx.notify()) })));
   }
 
   toggleWrap(cx) {
@@ -1003,10 +1234,16 @@ export default class Code {
       );
   }
 
+  /** Whether a side-panel document's unsaved text could not be written out (unsaved.js), so only this copy holds it. */
+  unbacked(d) {
+    const kept = this.stored?.get(`${this.subject}\n${d.file}`);
+    return Boolean(this.panel && d.dirty && kept?.failed && kept.text === d.code?.value());
+  }
+
   statusRow(k, d) {
     const f = d.facts;
     const lang = d.ext ? (LANG[d.ext] ?? d.ext) : "";
-    const [words, color] = d.dirty ? ["Unsaved · ⌘S", k.warning] : d.readonly ? ["Read-only", k.mutedFg] : MD.test(d.file) && d.mdMode === "preview" ? ["Markdown preview", k.mutedFg] : ["", k.mutedFg];
+    const [words, color] = d.dirty && this.unbacked(d) ? ["Unsaved · not backed up · ⌘S", k.warning] : d.dirty ? ["Unsaved · ⌘S", k.warning] : d.readonly ? ["Read-only", k.mutedFg] : MD.test(d.file) && d.mdMode === "preview" ? ["Markdown preview", k.mutedFg] : ["", k.mutedFg];
     return h_flex()
       .h(22)
       .flex_none()
@@ -1049,6 +1286,8 @@ export default class Code {
   }
 
   render(cx) {
+    this.cx = cx;
+    this.followSubject(cx);
     this.follow();
     const d = this.current();
     if (d && !d.loaded) this.load(d, cx);

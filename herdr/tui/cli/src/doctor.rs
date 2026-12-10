@@ -556,6 +556,31 @@ impl Doctor {
     fn installs(&self) {
         self.folders();
         self.binary_link();
+        self.panels();
+    }
+
+    /// The extra side panels `app.panels` lists: each one that cannot be installed is a warning.
+    fn panels(&self) {
+        let Some(config) = self.config.as_ref().filter(|c| !c["app"]["panels"].is_null()) else { return };
+        let (valid, problems) = crate::gui::panels(config, &crate::gui::source());
+        for problem in &problems {
+            warn("install.panels", &format!("{problem} → fix app.panels in config.json, then cockpit app install"));
+        }
+        let mods = cockpit_core::frontend::app_home().join("mods");
+        let broken: Vec<_> = valid
+            .iter()
+            .filter_map(|p| p["mod"].as_str())
+            .filter(|m| !(mods.join(m).join("mod.json").is_file() && mods.join(m).join("main.js").is_file()))
+            .collect();
+        for name in &broken {
+            warn(
+                "install.panels",
+                &format!("the mod {name} of a panel has no mod.json and main.js in {} → install the mod, then cockpit app install", mods.display()),
+            );
+        }
+        if problems.is_empty() && broken.is_empty() {
+            ok("install.panels", &format!("{} extra side panels in app.panels", valid.len()));
+        }
     }
 
     /// The `cockpit` a shell runs, which has to go through the link: an update installs in a new folder and prunes the
@@ -955,6 +980,16 @@ impl Doctor {
         // The monitor space is opt-in: its document is checked only when the space is pinned.
         if pinned_spaces(self.settings.as_ref()).iter().any(|s| s == "monitor") {
             self.check_cache("monitor.json", "monitor", 900, SESSION);
+        }
+        if let Some(config) = self.config.as_ref() {
+            let doc = load(&self.cache.join("groups.json")).unwrap_or(Value::Null);
+            for (level, id, line) in group_findings(config, &doc, &|p| program_found(p)) {
+                match level {
+                    "pass" => ok(&id, &line),
+                    "warn" => warn(&id, &line),
+                    _ => fail(&id, &line),
+                };
+            }
         }
     }
 
@@ -1499,6 +1534,74 @@ fn strip_index(label: &str) -> String {
 }
 
 /// The pinned space names: each is "name" (a built-in, or a space in reposDir) or { name, … }.
+/// Whether a script's program runs: a path that exists, or a name on PATH.
+fn program_found(program: &str) -> bool {
+    let program = cockpit_connectors::script::expand_home(program);
+    if program.contains('/') {
+        return Path::new(&program).is_file();
+    }
+    std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(&program).is_file()))
+}
+
+/// The project groups' checks, as (level, id, line): each group's folder, each script's program or server, its last
+/// read from the `groups` document, and spaces naming a group the config does not have.
+fn group_findings(config: &Value, doc: &Value, found: &dyn Fn(&str) -> bool) -> Vec<(&'static str, String, String)> {
+    let mut out = Vec::new();
+    let mut ids = Vec::new();
+    for group in config["groups"].as_array().into_iter().flatten().filter(|g| g["enabled"] != false) {
+        let id = group["id"].as_str().unwrap_or_default();
+        let check = format!("groups.{id}");
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            out.push(("fail", "groups.id".to_string(), format!("a group's id {id:?} is not letters, digits, - and _: it is left out")));
+            continue;
+        }
+        ids.push(id.to_string());
+        let name = group["name"].as_str().unwrap_or(id);
+        if let Some(cwd) = group["cwd"].as_str().filter(|c| !c.is_empty())
+            && !Path::new(&cockpit_connectors::script::expand_home(cwd)).is_dir()
+        {
+            out.push(("fail", format!("{check}.cwd"), format!("{name}: its folder {cwd} does not exist")));
+        }
+        for kind in ["code", "todo"] {
+            let section = &group[kind];
+            if !section.is_object() || section["enabled"] == false {
+                continue;
+            }
+            let at = format!("{check}.{kind}");
+            if let Some(program) = section["command"].as_array().and_then(|c| c.first()).and_then(Value::as_str) {
+                if !found(program) {
+                    out.push(("fail", at.clone(), format!("{name} {kind}: {program} is not found")));
+                    continue;
+                }
+            } else if let Some(server) = section["server"].as_str().filter(|s| !s.is_empty()) {
+                if !config["servers"][server].is_object() {
+                    out.push(("fail", at.clone(), format!("{name} {kind}: servers.\"{server}\" is missing → cockpit setup")));
+                    continue;
+                }
+            } else {
+                out.push(("fail", at.clone(), format!("{name} {kind}: names neither a command nor a server")));
+                continue;
+            }
+            let fresh = &doc[id]["fresh"][kind];
+            match (fresh["error"].as_str(), fresh["at"].as_u64()) {
+                (Some(error), _) => out.push(("warn", at, format!("{name} {kind}: {error}"))),
+                (None, Some(_)) => out.push(("pass", at, format!("{name} {kind}: read by the hub"))),
+                (None, None) => out.push(("warn", at, format!("{name} {kind}: not read yet (the hub reads groups once it runs)"))),
+            }
+        }
+    }
+    for space in config["spaces"].as_array().into_iter().flatten().filter(|s| s["group"].is_string()) {
+        let group = space["group"].as_str().unwrap_or_default();
+        if !ids.iter().any(|id| id == group) {
+            out.push(("warn", "groups.spaces".to_string(), format!("the space {} names the group {group}, which the config does not have", space["name"])));
+        }
+        if !matches!(space["app"].as_str(), Some("inbox" | "todo")) {
+            out.push(("warn", "groups.spaces".to_string(), format!("the space {} has a group but no app (inbox or todo): it opens as a plain space", space["name"])));
+        }
+    }
+    out
+}
+
 fn pinned_spaces(settings: Option<&Value>) -> Vec<String> {
     let defaults = || SPACES.iter().map(|s| s.to_string()).collect();
     let Some(settings) = settings else { return defaults() };
@@ -1642,6 +1745,33 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn groups_are_checked_folder_program_server_and_last_read() {
+        let config = json!({
+            "groups": [
+                {"id": "acme", "name": "Acme", "cwd": "/nonexistent-cockpit-test", "code": {"command": ["missing-tool"]}, "todo": {"command": ["tool"]}},
+                {"id": "beta", "code": {"server": "gone"}, "todo": {"command": ["tool"]}},
+                {"id": "bad id", "code": {"command": ["tool"]}},
+                {"id": "off", "enabled": false, "code": {"command": ["missing-tool"]}}
+            ],
+            "spaces": [{"name": "x", "app": "inbox", "group": "nope"}, {"name": "y", "group": "acme"}, {"name": "z", "app": "todo", "group": "beta"}]
+        });
+        let doc = json!({"acme": {"fresh": {"todo": {"at": 1}}}, "beta": {"fresh": {"todo": {"at": 1, "error": "list: 401"}}}});
+        let findings = group_findings(&config, &doc, &|p| p == "tool");
+        let lines: Vec<String> = findings.iter().map(|(l, id, line)| format!("{l} {id} {line}")).collect();
+        let has = |want: &str| lines.iter().any(|l| l.contains(want));
+        assert!(has("fail groups.acme.cwd Acme: its folder /nonexistent-cockpit-test does not exist"), "{lines:#?}");
+        assert!(has("fail groups.acme.code Acme code: missing-tool is not found"), "{lines:#?}");
+        assert!(has("pass groups.acme.todo Acme todo: read by the hub"), "{lines:#?}");
+        assert!(has("fail groups.beta.code beta code: servers.\"gone\" is missing"), "{lines:#?}");
+        assert!(has("warn groups.beta.todo beta todo: list: 401"), "{lines:#?}");
+        assert!(has("fail groups.id"), "{lines:#?}");
+        assert!(has("names the group nope"), "{lines:#?}");
+        assert!(has("the space \"y\" has a group but no app"), "{lines:#?}");
+        assert!(!has("off"), "a group that is off is not checked: {lines:#?}");
+        assert!(group_findings(&json!({}), &Value::Null, &|_| true).is_empty());
+    }
 
     #[test]
     fn case_patterns_match_like_the_shell() {

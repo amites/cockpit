@@ -19,7 +19,7 @@ tools are not mapped.
 | `start.branch` | `{prefix}/{key}-{slug}` | The branch Start work makes for a ticket or a prompt: `{key}` is the ticket's key, `{slug}` a few words of its title or the prompt, and an empty part drops out. A branch name the tracker gives wins over it. |
 | `start.prefix` | `""` | What `{prefix}` stands for, such as `me`. |
 | `start.setup` | `{}` | A command per repo, by its folder name (`{"api": "npm ci"}`), that Start work runs in a new worktree before the agent. A new or changed command is asked about once, and a fork's PR runs it only when asked. |
-| `spaces` | inbox, terminal, actions, to-do, runbook, meetings | The pinned herdr spaces, in order. A string, or `{name, cwd, icon, key}` for one of your own. `monitor`, `routines`, `review` and `mail` are the other built-in ones. |
+| `spaces` | inbox, terminal, actions, to-do, runbook, meetings | The pinned herdr spaces, in order. A string, or `{name, cwd, icon, key}` for one of your own. `monitor`, `routines`, `review` and `mail` are the other built-in ones. `{name, app, group}` with `app` `inbox` or `todo` runs a [project group](groups.md)'s inbox or to-do in that space. |
 | `editor` | `code` | The command the palette's "open in your editor" runs. |
 | `density` | `comfortable` | `compact` puts a row's buttons on the row itself and fits more rows. |
 | `herdrPluginRoot` | `""` | The herdr plugin folder; empty lets the mod find it in herdr's registry. |
@@ -43,6 +43,7 @@ itself and need no `tools`.
 | `platform` | Deploys and preview environments: `previewPrefix`, `previewDashboardUrl`, `workflowUrl`, `previewDefaults`. |
 | `metabase`, `datadog` | `{server}` — the connectors `show` panes refresh from. |
 | `servers` | The MCP servers cockpit calls itself, with their URL or command. Written by setup for agents other than Claude Code. |
+| `groups` | [Project groups](groups.md): each a folder with its own code requests and to-do tasks, read through scripts or servers of its own and shown in spaces of their own. |
 | `refresh` | Seconds between fetches, per source (`github`, `tickets`, `ci`, `mail`, `calendar`, `platform`, `monitor`). |
 
 ## What cockpit does on its own
@@ -56,6 +57,7 @@ itself and need no `tools`.
 | `queue.drain` | `true` | Each prompt queued for an agent goes when its turn ends; `false` sends them only by hand. |
 | `chat.nextSteps` | `false` | After a finished answer, up to three suggested prompts appear above the box; 1, 2, 3 or a click fill it, never send. Works for any agent's conversation: Claude Code answers, with no tools, billed to your own Claude account; `chat.nextStepsAgent` names another agent that runs with no tools once one exists. |
 | `chat.projectPanels` | `true` | In Cockpit Chat, the side panel's Files and Changes are cockpit's: they show the repositories the agent works in, even from a folder of several, the latest first. Off, Herdr's own follow the focused terminal's folder. |
+| `app.panels` | none | Other mods' views as extra tabs of the Herdr app's side panel: `[{"id": "sessions", "mod": "sessions", "icon": "history", "label": "Sessions", "props": {}, "key": "⌃⌘7"}]`. `id` and `mod` are lowercase words, `icon` one of cockpit's icons (default `app-window`), `props` and `key` optional. `cockpit app install` adds those whose mod is installed in the Herdr app home to both layouts and says which it skipped; `cockpit doctor` warns about an invalid entry. |
 | `chat.nextStepsModel` | the agent's lightest model | The model next steps run on, at the agent's lowest effort: a name, or one per agent id (`{"claude": "haiku"}`). By default the agent's lightest (`agents.commands.<id>.light`, Haiku for Claude Code), else the session's own. |
 | `ci.tellAgents` | `true` | A CI run that ends red is told to the agent working on its PR, and green after it; `false` tells no agent. |
 | `github.reviewBots` | `false` | `address review` hands bots' review threads over too, after people's. |

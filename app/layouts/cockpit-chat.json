@@ -395,6 +395,26 @@
                   "app": "mail"
                 }
               }
+            },
+            {
+              "id": "group-inbox",
+              "type": "block",
+              "content": {
+                "mod": "cockpit",
+                "props": {
+                  "app": "group-inbox"
+                }
+              }
+            },
+            {
+              "id": "group-todo",
+              "type": "block",
+              "content": {
+                "mod": "cockpit",
+                "props": {
+                  "app": "group-todo"
+                }
+              }
             }
           ]
         }
