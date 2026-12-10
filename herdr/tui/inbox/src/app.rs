@@ -184,7 +184,7 @@ impl App {
         let mut app = Self::base(Config::load(), Local::default(), compact, true, Inputs::default(), HashMap::new());
         app._watcher = watcher;
         app.changes = Some(changes);
-        app.docs = Some(hub::subscribe(&crate::inputs::DOCS));
+        app.docs = Some(hub::subscribe(crate::inputs::docs(crate::inputs::group().as_deref())));
         app.looked = Seen::start("inbox");
         app.reload(true);
         app

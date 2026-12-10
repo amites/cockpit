@@ -12,6 +12,7 @@ pub mod observability;
 pub mod platform;
 pub mod presets;
 pub mod reads;
+pub mod script;
 pub mod sources;
 pub mod tickets;
 pub mod tools;

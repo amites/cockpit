@@ -32,10 +32,57 @@ pub struct Inputs {
 
 /// The documents the inbox follows through the hub.
 pub const DOCS: [&str; 4] = ["inbox", "ci", "brief", "routines"];
+/// The document a project group's inbox follows: the group's requests alone, none of GitHub's, CI's or the brief's.
+pub const GROUP_DOCS: [&str; 1] = ["groups"];
+/// The environment value that makes this inbox a project group's (set on the group's space).
+pub const GROUP_VAR: &str = "COCKPIT_GROUP";
+
+/// The project group this inbox shows, when it runs in a group's space.
+pub fn group() -> Option<String> {
+    std::env::var(GROUP_VAR).ok().map(|g| g.trim().to_string()).filter(|g| is_group_id(g))
+}
+
+/// A group id as the config writes it: letters, digits, `-` and `_`.
+pub fn is_group_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The documents this inbox follows.
+pub fn docs(group: Option<&str>) -> &'static [&'static str] {
+    if group.is_some() { &GROUP_DOCS } else { &DOCS }
+}
+
+/// A group's part of the `groups` document in the inbox document's shape: its requests asking for my review, mine and
+/// merged, and its code source's freshness as the chip the header draws (labelled with the group's name). None before
+/// the hub first read the group.
+pub fn group_inbox(groups: Option<&Value>, id: &str) -> Option<Value> {
+    let group = groups.map(|g| &g[id]).filter(|g| g.is_object())?;
+    let list = |key: &str| group[key].as_array().cloned().map(Value::Array).unwrap_or_else(|| json!([]));
+    let code = &group["fresh"]["code"];
+    let name = group["name"].as_str().unwrap_or(id);
+    // The inbox's own version: the model reads no document written by another one.
+    let mut doc = json!({
+        "version": crate::model::INBOX_VERSION,
+        "direct": list("direct"), "team": [], "botRepos": [], "mine": list("mine"), "merged": list("merged"),
+        "tickets": [], "errors": [], "group": {"id": id, "name": name},
+    });
+    if code.is_object() {
+        let error = code["error"].as_str().map(|message| json!({"kind": "other", "message": message, "since": code["failingSince"]}));
+        doc["hub"]["fresh"]["github"] = json!({"source": "github", "label": name, "at": code["at"], "next": code["next"], "every": code["every"],
+            "error": error});
+        doc["hub"]["github"] = code["at"].clone();
+    }
+    Some(doc)
+}
 
 impl Inputs {
     /// The TUI's inputs: the worktrees as last scanned, a new scan running off the keys' thread when due.
     pub fn read(docs: &Docs) -> Self {
+        if let Some(id) = group() {
+            let data = group_inbox(docs.get("groups"), &id);
+            let worktrees = crate::worktrees::scan_later(&files::config(), merged(data.as_ref()));
+            return Self::with(data, None, None, worktrees);
+        }
         let routines = docs.get("routines").cloned();
         let data = docs.get("inbox").cloned();
         let worktrees = crate::worktrees::scan_later(&files::config(), merged(data.as_ref()));
@@ -103,6 +150,34 @@ pub fn json_files(dir: &str) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_groups_inbox_is_its_requests_alone_with_its_chip() {
+        let groups = json!({"acme": {"name": "Acme", "direct": [{"number": 1, "group": "acme"}], "mine": [{"number": 2}], "merged": [],
+            "fresh": {"code": {"at": 1000, "next": 2000, "every": 60000, "error": "listMine: 401", "failingSince": 900}}},
+            "beta": {"name": "Beta", "direct": [{"number": 9}]}});
+        let doc = group_inbox(Some(&groups), "acme").unwrap();
+        assert_eq!(doc["direct"], json!([{"number": 1, "group": "acme"}]));
+        assert_eq!(doc["mine"][0]["number"], 2);
+        assert_eq!((doc["team"].clone(), doc["tickets"].clone()), (json!([]), json!([])));
+        assert_eq!(doc["hub"]["fresh"]["github"]["label"], "Acme");
+        assert_eq!(doc["hub"]["fresh"]["github"]["error"], json!({"kind": "other", "message": "listMine: 401", "since": 900}));
+        assert!(!doc.to_string().contains("\"number\":9"), "another group's rows never show");
+        // The model takes it as its own version's document, so the rows show.
+        let inputs = Inputs { data: Some(doc.clone()), ..Inputs::default() };
+        assert!(crate::model::usable(&inputs).is_some(), "a group's inbox must read as this version's: {doc}");
+        let quiet = group_inbox(Some(&groups), "beta").unwrap();
+        assert!(quiet["hub"].is_null());
+        assert!(group_inbox(Some(&groups), "gone").is_none());
+        assert!(group_inbox(None, "acme").is_none());
+    }
+
+    #[test]
+    fn group_ids_are_words_and_pick_the_documents() {
+        assert!(is_group_id("acme") && !is_group_id("../x") && !is_group_id(""));
+        assert_eq!(docs(Some("acme")), &GROUP_DOCS);
+        assert_eq!(docs(None), &DOCS);
+    }
 
     #[test]
     fn ticket_rows_read_the_agents_ledger() {

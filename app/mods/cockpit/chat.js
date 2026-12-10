@@ -25,9 +25,9 @@ import { Started } from "./doctor.js";
 import { ChatStart } from "./chatstart.js";
 import { modelName, pickChips, modeOf, modeChoices, unaskedModes, asksLess, nextMode } from "./picks.js";
 import { statusMark } from "./chat-top.js";
-import { hint, keyText } from "./commands.js";
+import { hint, keyText, panelFollows } from "./commands.js";
 import { pasteImage, thumbnail, IMAGE_LINE } from "./paste.js";
-import { linkify, imagesIn, pathOf, fileAndLine, expand } from "./textlinks.js";
+import { linkify, imagesIn, pathOf, fileAndLine, expand, candidates } from "./textlinks.js";
 import { openCode } from "./code.js";
 import { TOOK, boxTakesBack, focusHeld } from "./browser.js";
 import { tokens, TEXT, RADIUS, Icon, Spinner, Chip, Empty, Card, Button, HubDown, openMenu, AgentLogo, dur } from "./ui.js";
@@ -417,6 +417,8 @@ export default class Chat {
         if (want !== this.target) this.watch(want, cx);
         // Whether it is a session cockpit drives comes with the agents view: its session is followed once that says so.
         else if (this.driven(want) !== this.watchedDriven) this.watch(want, cx, true);
+        // The side panel catches up with a subject the chat took while the other layout showed.
+        else panelFollows(this.target);
         this.inFrontNow(cx);
         this.asked(cx);
         this.keepBox();
@@ -863,6 +865,8 @@ export default class Chat {
       if (subject !== this.target) this.subagent = null;
     }
     this.target = subject;
+    // The side panel is the subject's too: the one before keeps its own, the start box counting as a subject.
+    panelFollows(subject);
     // The blank subject is a start box of its own, with no agent to follow until it starts one.
     if (subject === BLANK) {
       setShared(CHAT_SUBJECT, null);
@@ -938,6 +942,11 @@ export default class Chat {
     const t = this.target;
     if (!t) return null;
     return this.value?.agent?.terminal ?? (this.driven(t) || t.startsWith("app:") ? t : `app:${t}`);
+  }
+
+  /** The folder the chat's agent works in, which relative paths in the conversation are read against. */
+  folder() {
+    return this.session()?.cwd || this.value?.session?.cwd || this.value?.agent?.cwd || null;
   }
 
   /**
@@ -2194,7 +2203,7 @@ export default class Chat {
             .bg(k.muted)
             .text_size(TEXT.base)
             .text_color(k.foreground)
-            .child(TextView.markdown(`chat-s${row.slot}`, linkify(text)).selectable(true).text_size(TEXT.base).on_link_click((url) => this.openLink(url))),
+            .child(TextView.markdown(`chat-s${row.slot}`, linkify(text, { cwd: this.folder() })).selectable(true).text_size(TEXT.base).on_link_click((url) => this.openLink(url))),
         ))
         // Sent to a session cockpit drives, not yet replayed by it.
         .when(Boolean(row.pending), (e) => e.child(h_flex().gap(5).items_center().text_size(TEXT.xs).text_color(k.dim).child(Spinner({ size: 10, color: k.dim })).child(div().child("Sending…")))),
@@ -2205,7 +2214,7 @@ export default class Chat {
     const parts = segments(row.text).map((s, i) =>
       s.code
         ? this.codeBox(`chat-s${row.slot}-c${i}`, s, k)
-        : TextView.markdown(`chat-s${row.slot}-t${i}`, linkify(s.text)).selectable(true).text_size(TEXT.base).on_link_click((url) => this.openLink(url)),
+        : TextView.markdown(`chat-s${row.slot}-t${i}`, linkify(s.text, { cwd: this.folder() })).selectable(true).text_size(TEXT.base).on_link_click((url) => this.openLink(url)),
     );
     // The images it names show as themselves under its words, each opened full size with a click.
     const pics = imagesIn(row.text, home()).filter((p) => this.thumbs.get(p) !== false);
@@ -2230,9 +2239,22 @@ export default class Chat {
     if (!path) return openUrl(url);
     const { file, line } = fileAndLine(expand(path, home()));
     if (IMAGE_LINE.test(file)) return openUrl(file);
-    exec("test", ["-d", file])
-      .then((r) => (r?.code === 0 ? openUrl(file) : openCode(file, { line: line ?? undefined })))
-      .catch(() => openCode(file, { line: line ?? undefined }));
+    // A path that names nothing where it was read opens nothing; a relative one is also looked for in the folders
+    // above the agent's (see `candidates`), and when it is nowhere a notice says so rather than the click going quiet.
+    // Where `test` cannot run (Windows), the file is taken to be there and opened as before.
+    const check = (flag, at) => exec("test", [flag, at]).then((r) => r?.code === 0, () => null);
+    (async () => {
+      let found = null;
+      for (const at of candidates(file, this.folder(), home())) {
+        const there = await check("-e", at);
+        if (there === false) continue;
+        found = at;
+        break;
+      }
+      if (!found) return notify({ title: "File not found", body: path, level: "warning", timeout: 4000 });
+      if (await check("-d", found)) return openUrl(found);
+      openCode(found, { line: line ?? undefined });
+    })();
   }
 
   /**

@@ -43,6 +43,8 @@ fn pr(raw: &Value, mapping: &Value, is_direct: bool) -> Value {
         "ci": mapped("checks", "ci"),
         "branch": get("branch"),
         "base": get("base"),
+        // The request's local checkout, when the source knows one: actions open it before {reposDir}/{repo}.
+        "localPath": get("localPath"),
     })
 }
 

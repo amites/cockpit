@@ -94,6 +94,8 @@ const RUNNER_ACTS = {
 };
 /** The app behind a pinned space's name, as `cockpit focus space:<name>` gives it. */
 const SPACES = { inbox: "inbox", runbook: "runbook", "to-do": "todo", todo: "todo", meetings: "meetings", monitor: "monitor", routines: "routines", mail: "mail" };
+/** Every built-in space's name, apps or not: a group space never takes one. */
+const BUILT_IN_SPACES = Object.freeze(Object.assign(Object.create(null), SPACES, { terminal: "", actions: "", review: "review", home: "" }));
 
 /** Brings an app into view on this desktop, without a row to select. */
 function localShow(app) {
@@ -107,6 +109,7 @@ function localFocus(target) {
   const focus = (globalThis.cockpitRemoteFocus ??= { targets: new Map(), listeners: new Set() });
   focus.targets.set(target.app, target);
   if (target.app === "show") {
+    // A view's key names no agent: the panel opens for the chat subject in front, whose panel it then is.
     run("cockpit.go:work");
     run("layout.select", { stack: "panel-body", child: "show" });
     run("layout.show", { id: "panel" });
@@ -145,27 +148,76 @@ export async function install() {
   return installed.value;
 }
 
+/** The apps a space can show for a project group. */
+export const GROUP_SPACE_APPS = ["inbox", "todo"];
+
+/** Sections a move into asks first, unless the group's to-do names its own (`todo.confirmSections`). */
+const CONFIRM_SECTIONS = ["Ready for Claude"];
+
+/** The group's guarded sections as the config names them; the default when it names none. */
+function confirmSections(group) {
+  const list = group?.todo?.confirmSections;
+  return Array.isArray(list) ? list.filter((s) => typeof s === "string") : [...CONFIRM_SECTIONS];
+}
+
+/** The groups a config defines: { id: { id, name, confirm } }, a group without a text id left out. */
+function groupsOf(config) {
+  const out = Object.create(null);
+  for (const g of Array.isArray(config?.groups) ? config.groups : []) {
+    if (!g || typeof g !== "object" || typeof g.id !== "string" || !g.id.trim()) continue;
+    out[g.id] = { id: g.id, name: typeof g.name === "string" && g.name.trim() ? g.name : g.id, confirm: confirmSections(g) };
+  }
+  return out;
+}
+
+/**
+ * The pinned spaces that show a group, by space name: { "<name>": { app, group, groupName, confirm, icon } }. An entry
+ * is a group space when it is an object with a name, an `app` of inbox or todo, and a `group` the config defines; any
+ * other entry (a string, an unknown app, an unknown group) is not one and stays what it was.
+ */
+export function groupSpaces(config) {
+  const groups = groupsOf(config);
+  const out = Object.create(null);
+  for (const s of Array.isArray(config?.spaces) ? config.spaces : []) {
+    if (!s || typeof s !== "object" || typeof s.name !== "string" || !s.name) continue;
+    const app = typeof s.app === "string" ? s.app.toLowerCase() : "";
+    if (!GROUP_SPACE_APPS.includes(app) || typeof s.group !== "string" || !(s.group in groups)) continue;
+    // A built-in space's name stays the built-in's.
+    if (Object.hasOwn(BUILT_IN_SPACES, s.name)) continue;
+    const g = groups[s.group];
+    out[s.name] = { app, group: g.id, groupName: g.name, confirm: g.confirm, icon: typeof s.icon === "string" ? s.icon : null };
+  }
+  return out;
+}
+
 /** The saved space selection on the hub's machine, with the resolved copy for settings that need parsing or migration. */
 export async function pinnedSpaces() {
+  return (await pinnedConfig())?.spaces ?? null;
+}
+
+/** The space names as pinnedSpaces gives them, and the pinned spaces that show a project group's inbox or to-do. */
+export async function pinnedConfig() {
   const { cache, home, machine } = await install();
   const on = machine ? { on: machine } : undefined;
   for (const path of [`${home}/.config/cockpit/config.json`, `${cache}/config.json`]) {
     try {
-      const spaces = JSON.parse(await readTextFile(path, on))?.spaces;
-      if (Array.isArray(spaces)) return spaces.map((s) => (typeof s === "string" ? s : s?.name)).filter((s) => typeof s === "string" && s);
+      const config = JSON.parse(await readTextFile(path, on));
+      const spaces = config?.spaces;
+      if (Array.isArray(spaces)) return { spaces: spaces.map((s) => (typeof s === "string" ? s : s?.name)).filter((s) => typeof s === "string" && s), groups: groupSpaces(config) };
     } catch {}
   }
   return null;
 }
 
-/** Reads the space selection at startup and on connection, keeping the last good selection during a failed read. */
+/** Reads the space selection at startup and on connection, keeping the last good selection during a failed read.
+ *  `onSpaces(names, cx, groups)`: `groups` are the pinned spaces that show a project group (groups.js). */
 export function followPinnedSpaces(cx, onSpaces) {
   let request = 0;
   const refresh = (cx) => {
     const attempt = ++request;
     cx.spawn(async (cx) => {
-      const spaces = await pinnedSpaces().catch(() => null);
-      if (spaces !== null && attempt === request) onSpaces(spaces, cx);
+      const pinned = await pinnedConfig().catch(() => null);
+      if (pinned !== null && attempt === request) onSpaces(pinned.spaces, cx, pinned.groups);
     });
   };
   refresh(cx);

@@ -1,6 +1,6 @@
 //! The hub's own feed: GitHub, tickets, CI, deploys, the calendar, mail and the monitor read on their intervals (at once
 //! on a refresh request, later after errors, a rate limit waited out), each source's freshness written beside its data.
-//! COCKPIT_HUB_FEED=off keeps it still, and COCKPIT_GITHUB_API, COCKPIT_LINEAR_API and COCKPIT_CIRCLECI_API point it
+//! Project groups read on a thread of their own (see `groups`). COCKPIT_HUB_FEED=off keeps it still, and COCKPIT_GITHUB_API, COCKPIT_LINEAR_API and COCKPIT_CIRCLECI_API point it
 //! at other hosts.
 
 mod calendar;
@@ -9,6 +9,7 @@ mod dashboard;
 pub(crate) mod fresh;
 mod github;
 mod github_ci;
+pub(crate) mod groups;
 pub(crate) mod http;
 mod ics;
 mod linear;
@@ -50,6 +51,7 @@ pub fn start() {
     }
     STARTED.call_once(|| {
         std::thread::spawn(run);
+        groups::start();
     });
 }
 

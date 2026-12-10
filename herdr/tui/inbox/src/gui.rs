@@ -27,13 +27,18 @@ pub fn dirs() -> Vec<PathBuf> {
     vec![files::config_dir(), files::cache().join("costs"), results_dir()]
 }
 
-/// The view for `{group: "feature" | "status"}`, from the hub's documents (the cache files before the hub has them).
+/// The view for `{group: "feature" | "status", source?: <project group id>}`, from the hub's documents (the cache files
+/// before the hub has them): with a `source`, that project group's requests alone.
 pub fn view(args: &Value, doc: &dyn Fn(&str) -> Value) -> Value {
     let pick = |name: &str| {
         let value = doc(name);
         if value.is_null() { files::load(&files::cache().join(format!("{name}.json"))) } else { Some(value) }
     };
-    let inputs = Inputs::of(pick("inbox"), pick("ci"), pick("brief"));
+    let source = args["source"].as_str().filter(|s| crate::inputs::is_group_id(s));
+    let inputs = match source {
+        Some(id) => Inputs::of(crate::inputs::group_inbox(pick("groups").as_ref(), id), None, None),
+        None => Inputs::of(pick("inbox"), pick("ci"), pick("brief")),
+    };
     static LOCAL: Mutex<Option<Local>> = Mutex::new(None);
     let mut local = LOCAL.lock().unwrap_or_else(|e| e.into_inner());
     let local = local.get_or_insert_with(Local::default);

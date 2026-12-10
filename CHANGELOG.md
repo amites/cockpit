@@ -7,6 +7,14 @@ must be here first.
 
 ## Unreleased
 
+- New: project groups (`groups`): a folder's merge requests and tasks from its own scripts or servers, each group in
+  spaces of its own (`{name, app: "inbox" | "todo", group}`), never mixed with GitHub's inbox or `todo.md`; a group's
+  failures show on that group alone ([docs](docs/groups.md))
+- New: a source's tools can be a local command that prints JSON (`command` plus each verb's `args`), run with no shell,
+  in its own folder and process group
+- New: a group's to-do completes, reopens, adds, edits and moves tasks; moving or adding into a section that can start an
+  agent (Ready for Claude by default) asks first, and the hub refuses it without that confirm
+- New: a request's `localPath` is where its review agent starts, with a prompt for hosts other than GitHub
 - Fix: a browser an agent opens no longer takes the window: the focus goes back to where you were, a globe on its session's sidebar row says it is waiting, and the side panel opens on it when you go to that session (`browserTakesFocus` brings back the old behaviour)
 - Fix: a session started from the Start dialog comes up in Cockpit Chat only if you are still where you started it; otherwise its sidebar row is marked
 
