@@ -30,6 +30,11 @@ const MD = /\.(md|markdown|mdx)$/i;
 const ScrollHandle = base.ScrollHandle ?? null;
 const MAX_EDIT = 400_000;
 const MD_NEXT = { split: "preview", preview: "edit", edit: "split" };
+const MD_TABS = [
+  { mode: "preview", label: "Rendered", tip: "The Markdown as it reads" },
+  { mode: "edit", label: "Raw", tip: "The source, to edit" },
+  { mode: "split", label: "Split", tip: "Source and rendered side by side" },
+];
 /** The most tabs open at once: opening one more closes the oldest saved one. */
 const MAX_TABS = 12;
 /** The most other chat subjects whose side-panel documents stay open; older ones keep only what shared state holds. */
@@ -1044,10 +1049,25 @@ export default class Code {
       )
       .when(!narrow, (e) => e.child(h_flex().gap(4).items_center().text_size(TEXT.xs).text_color(k.mutedFg).child("Wrap").child(Toggle("code-wrap", this.wrap, (cx) => this.toggleWrap(cx), { tooltip: "Wrap long lines" }))))
       .child(Button("code-find", { icon: "search", variant: this.finding ? "secondary" : "ghost", size: "icon-sm", tooltip: "Find  ⌘F", onClick: (_e, cx) => (this.finding ? this.closeFind(cx) : this.openFind(cx)) }))
-      .when(md, (e) => e.child(Button("code-md", { icon: d.mdMode === "preview" ? "pencil" : "eye", variant: "ghost", size: "icon-sm", tooltip: `${{ split: "Side by side", preview: "Preview", edit: "Source" }[d.mdMode]}  ⌘⇧V`, onClick: (_e, cx) => ((d.mdMode = MD_NEXT[d.mdMode]), cx.notify()) })))
+      .when(md, (e) => e.child(this.mdTabs(d, k, narrow)))
       .child(Button("code-ask", { icon: "message-square", variant: this.asking ? "secondary" : "ghost", size: "icon-sm", tooltip: "Ask the agent about this file, or the lines selected  ⌘⇧A", onClick: (_e, cx) => (this.asking ? ((this.asking = false), cx.notify()) : this.askAbout(cx)) }))
       .child(Button("code-save", { label: d?.saving ? "Saving…" : "Save", size: "sm", variant: d?.dirty ? "default" : "ghost", disabled: !d?.dirty || d?.readonly, tooltip: "Save  ⌘S", onClick: (_e, cx) => this.save(cx) }))
       .child(Button("code-close", { icon: "x", variant: "ghost", size: "icon-sm", tooltip: "Close the editor", onClick: () => this.closePane() }));
+  }
+
+  /**
+   * Markdown's views as tabs: Rendered, Raw (the editable source) and, where there is room for both, Split. ⌘⇧V still
+   * steps through them.
+   */
+  mdTabs(d, k, narrow) {
+    const tabs = MD_TABS.filter((t) => !narrow || t.mode !== "split" || d.mdMode === "split");
+    return h_flex()
+      .flex_none()
+      .gap(2)
+      .p(2)
+      .rounded(RADIUS.md)
+      .bg(k.muted)
+      .children(tabs.map((t) => Button(`code-md-${t.mode}`, { label: t.label, size: "sm", variant: d.mdMode === t.mode ? "secondary" : "ghost", tooltip: `${t.tip}  ⌘⇧V`, onClick: (_e, cx) => ((d.mdMode = t.mode), cx.notify()) })));
   }
 
   toggleWrap(cx) {
