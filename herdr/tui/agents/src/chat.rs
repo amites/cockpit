@@ -494,6 +494,9 @@ fn latest(kind: Transcripts, path: &Path, window: usize, before: Option<usize>, 
         if !child && tasks.iter().any(|t| t.kind == TaskKind::Subagent) {
             transcripts::match_subagents(&mut tasks, &transcripts::subagents_of(kind, path, t));
         }
+        // The pictures this page shows stay out of the sweep however long ago their lines were read.
+        let pictures = cockpit_core::images::dir();
+        t.messages[from..to].iter().filter(|m| m.role == Role::User).for_each(|m| cockpit_core::images::seen_in(&pictures, &m.text));
         Page { messages: t.messages[from..to].iter().map(message).collect(), cursor, usage: t.usage.clone(), ran, tasks }
     });
     followed.insert(0, entry);

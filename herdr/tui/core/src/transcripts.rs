@@ -14,6 +14,7 @@ use serde_json::Value;
 pub use crate::agent::Transcripts;
 use crate::agent::{Plan, Tasks};
 use crate::files;
+use crate::images::{self, Sent};
 
 /// The most of one message kept: a pasted log or a long answer says what it is in far less.
 const MESSAGE_CAP: usize = 16 * 1024;
@@ -510,7 +511,7 @@ fn read_in(kind: Transcripts, path: &Path, detail: Detail, child: bool) -> Optio
     let mut t = match kind {
         Transcripts::None => return None,
         Transcripts::Claude => read_claude_in(path, detail, child)?,
-        Transcripts::Codex => read_codex_in(path, detail, child)?,
+        Transcripts::Codex => read_codex_in(path, detail, child, pictures(detail).as_deref())?,
         Transcripts::Pi | Transcripts::Omp => read_pi(path, detail)?,
         Transcripts::Qwen => read_qwen(path, detail)?,
         Transcripts::Copilot => read_copilot(path, detail)?,
@@ -918,6 +919,8 @@ struct ClaudeLine {
     tool_use_result: Option<ToolUseResult>,
     /// What Claude Code hands its agent beside a turn, such as a task notification that came in while a tool ran.
     attachment: Option<ClaudeAttachment>,
+    /// The numbers of the pictures a user line carries, in the order of its image blocks.
+    image_paste_ids: Option<Vec<u32>>,
 }
 
 /// An attachment's kind and the prompt it carries, its other fields skipped unread.
@@ -973,6 +976,11 @@ enum Chunk {
         id: String,
         ok: bool,
         head: String,
+    },
+    /// A picture inline, as base64 data.
+    Image {
+        media_type: String,
+        data: String,
     },
 }
 
@@ -1086,7 +1094,7 @@ fn chunks<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Chunk>, D::Error> {
                 fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Block, A::Error> {
                     let (mut kind, mut text, mut name) = (None::<String>, None::<String>, None::<String>);
                     let (mut id, mut used, mut error, mut summary, mut about) = (None::<String>, None::<String>, false, None::<String>, None::<String>);
-                    let (mut task, mut head) = (CallTask::default(), None::<Head>);
+                    let (mut task, mut head, mut source) = (CallTask::default(), None::<Head>, None::<Value>);
                     while let Some(key) = map.next_key::<String>()? {
                         match key.as_str() {
                             "type" => kind = Some(map.next_value()?),
@@ -1098,6 +1106,7 @@ fn chunks<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Chunk>, D::Error> {
                             "input" => (summary, about, task) = map.next_value::<ToolInput>()?.summary(),
                             // A result's content is read only for its head: the rest is the tool's output.
                             "content" if kind.as_deref() == Some("tool_result") || kind.is_none() => head = map.next_value::<Option<Head>>()?,
+                            "source" if kind.as_deref() == Some("image") || kind.is_none() => source = map.next_value()?,
                             _ => {
                                 map.next_value::<IgnoredAny>()?;
                             }
@@ -1113,6 +1122,7 @@ fn chunks<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Chunk>, D::Error> {
                             task,
                         }),
                         Some("tool_result") => used.map(|id| Chunk::Result { id, ok: !error, head: head.map(|h| h.0).unwrap_or_default() }),
+                        Some("image") => source.and_then(image_source),
                         _ => None,
                     }))
                 }
@@ -1140,6 +1150,22 @@ fn chunks<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Chunk>, D::Error> {
         }
     }
     d.deserialize_any(Chunks)
+}
+
+/// An image block's source as a chunk: base64 data and its media type; None for a picture held elsewhere (a URL, a file).
+fn image_source(source: Value) -> Option<Chunk> {
+    let Value::Object(mut source) = source else { return None };
+    if source.get("type").and_then(Value::as_str) != Some("base64") {
+        return None;
+    }
+    let media_type = source.get("media_type").and_then(Value::as_str)?.to_string();
+    let Some(Value::String(data)) = source.remove("data") else { return None };
+    Some(Chunk::Image { media_type, data })
+}
+
+/// Where a read that draws a conversation writes the pictures the person sent; other reads leave them out.
+fn pictures(detail: Detail) -> Option<PathBuf> {
+    (detail == Detail::Tools).then(images::dir)
 }
 
 /// A Claude transcript read whole; a subagent's file is read with `child`, its sidechain lines kept.
@@ -1229,6 +1255,8 @@ struct ClaudeFold {
     tasks: Option<Tasks>,
     /// A subagent's own file: its lines are sidechain ones, kept rather than skipped.
     child: bool,
+    /// Where the pictures the person sent are written, when they are drawn.
+    images: Option<PathBuf>,
 }
 
 impl ClaudeFold {
@@ -1245,6 +1273,7 @@ impl ClaudeFold {
             calls: HashMap::new(),
             tasks: (detail == Detail::Tools).then(|| crate::agent::tasks_of(Transcripts::Claude)).flatten(),
             child,
+            images: pictures(detail),
         }
     }
 
@@ -1381,8 +1410,17 @@ impl ClaudeFold {
                         self.t.usage.context = Some(u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens);
                     }
                 }
+                // The person's words are laid out with the pictures they sent once all of the message is read.
+                let mut said: Vec<String> = Vec::new();
+                let mut sent: Vec<Sent> = Vec::new();
+                let ids = line.image_paste_ids.unwrap_or_default();
                 for chunk in m.content {
                     match chunk {
+                        Chunk::Image { media_type, data } if role == Role::User => {
+                            if let Some(dir) = self.images.as_deref() {
+                                sent.push(Sent { id: ids.get(sent.len()).copied(), path: images::store(dir, &media_type, &data) });
+                            }
+                        }
                         Chunk::Text(text) => {
                             if role == Role::User
                                 && self.detail == Detail::Tools
@@ -1402,7 +1440,12 @@ impl ClaudeFold {
                                 self.prompt = Some(text.clone());
                                 self.opening.get_or_insert_with(|| text.clone());
                             }
-                            if self.detail != Detail::Names {
+                            if self.detail == Detail::Names {
+                                continue;
+                            }
+                            if role == Role::User {
+                                said.push(text);
+                            } else {
                                 self.t.messages.push(message(role, &text, &at));
                             }
                         }
@@ -1419,6 +1462,13 @@ impl ClaudeFold {
                         }
                         _ => {}
                     }
+                }
+                // Numbers that do not match the image blocks one for one pair nothing: the pictures go in order.
+                if sent.len() != ids.len() {
+                    sent.iter_mut().for_each(|s| s.id = None);
+                }
+                for text in images::lay(said, &sent) {
+                    self.t.messages.push(message(Role::User, &text, &at));
                 }
             }
             _ => {}
@@ -1660,8 +1710,9 @@ fn codex_usage(info: &Value) -> Option<Usage> {
     })
 }
 
-/// A rollout read whole; one Codex spawned itself is read only with `child`.
-fn read_codex_in(path: &Path, detail: Detail, child: bool) -> Option<Transcript> {
+/// A rollout read whole; one Codex spawned itself is read only with `child`. The pictures the person sent are written
+/// to `cache` when given.
+fn read_codex_in(path: &Path, detail: Detail, child: bool, cache: Option<&Path>) -> Option<Transcript> {
     let mut t = Transcript::default();
     let mut prompt: Option<String> = None;
     let mut window = None;
@@ -1753,17 +1804,35 @@ fn read_codex_in(path: &Path, detail: Detail, child: bool) -> Option<Transcript>
                     Some("assistant") => Role::Assistant,
                     _ => continue,
                 };
+                // A picture rides as `<image name=[Image #N]>`, its data URL, `</image>`; the person's words name it.
+                let (mut said, mut sent, mut name) = (Vec::new(), Vec::new(), None);
                 for block in p["content"].as_array().into_iter().flatten() {
+                    if role == Role::User
+                        && block["type"] == "input_image"
+                        && let Some(dir) = cache
+                    {
+                        let path = block["image_url"].as_str().and_then(images::data_url).and_then(|(kind, data)| images::store(dir, kind, data));
+                        sent.push(Sent { id: name.take(), path });
+                        continue;
+                    }
                     let Some(text) = block["text"].as_str().filter(|_| matches!(block["type"].as_str(), Some("input_text" | "output_text" | "text"))) else {
                         continue;
                     };
                     if role == Role::User && !is_typed(text) {
+                        name = images::named(text).or(name);
                         continue;
                     }
                     if role == Role::User && prompt.is_none() {
                         prompt = Some(text.to_string());
                     }
-                    t.messages.push(message(role, text, &at));
+                    if role == Role::User {
+                        said.push(text.to_string());
+                    } else {
+                        t.messages.push(message(role, text, &at));
+                    }
+                }
+                for text in images::lay(said, &sent) {
+                    t.messages.push(message(Role::User, &text, &at));
                 }
             }
             _ => {}
@@ -2394,6 +2463,142 @@ mod tests {
         let gone = json!({"id": "m2", "type": "gemini", "content": "", "toolCalls": [{"id": "c2", "name": "exit_plan_mode", "args": {"plan_path": plans.join("missing.md").to_string_lossy()}}]});
         std::fs::write(&path, lines(&[gone])).unwrap();
         assert_eq!(plan(plan_file, Transcripts::Gemini, &path), None);
+    }
+
+    /// A Claude user line: its text blocks and base64 pictures, in order, with the numbers Claude Code gave them.
+    fn sent_line(blocks: &[Value], ids: &[u32]) -> Vec<u8> {
+        json!({"type": "user", "timestamp": "2026-11-03T10:00:00.000Z", "sessionId": "c-1", "imagePasteIds": ids, "message": {"role": "user", "content": blocks}})
+            .to_string()
+            .into_bytes()
+    }
+
+    fn png(data: &str) -> Value {
+        json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}})
+    }
+
+    fn said(text: &str) -> Value {
+        json!({"type": "text", "text": text})
+    }
+
+    /// The person's messages of the lines, read as a chat reads them with its pictures written to `cache`.
+    fn chat_of(lines: &[Vec<u8>], cache: &Path) -> Vec<String> {
+        let mut fold = ClaudeFold::new_in(Detail::Tools, false);
+        fold.images = Some(cache.to_path_buf());
+        for line in lines {
+            fold.feed(line);
+        }
+        fold.t.messages.into_iter().filter(|m| m.role == Role::User).map(|m| m.text).collect()
+    }
+
+    fn files_in(dir: &Path) -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+        files.sort();
+        files
+    }
+
+    #[test]
+    fn a_sent_picture_takes_its_placeholders_place_as_a_path_written_once() {
+        let cache = tempfile::tempdir().unwrap();
+        let line = sent_line(&[said("[Image #2]this plugin?"), png(crate::images::PIXEL)], &[2]);
+        let first = chat_of(std::slice::from_ref(&line), cache.path());
+        let written = files_in(cache.path());
+        assert_eq!(written.len(), 1);
+        let path = written[0].to_string_lossy().into_owned();
+        assert!(path.ends_with(".png"));
+        assert_eq!(first, [format!("{path}\nthis plugin?")]);
+        assert_eq!(std::fs::read(&written[0]).unwrap(), crate::images::decode(crate::images::PIXEL).unwrap());
+        // Read again, as a chat built anew reads it: the same path, the file left as it is.
+        std::fs::write(&written[0], b"kept").unwrap();
+        assert_eq!(chat_of(&[line], cache.path()), first);
+        assert_eq!(std::fs::read(&written[0]).unwrap(), b"kept", "a picture already written is not written again");
+        assert_eq!(files_in(cache.path()).len(), 1);
+    }
+
+    #[test]
+    fn several_sent_pictures_keep_their_order_and_an_unnamed_one_is_listed_first() {
+        let cache = tempfile::tempdir().unwrap();
+        let other = "R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==";
+        let gif = json!({"type": "image", "source": {"type": "base64", "media_type": "image/gif", "data": other}});
+        let line = sent_line(&[said("compare [Image #1] with [Image #2]"), png(crate::images::PIXEL), gif.clone()], &[1, 2]);
+        let [text] = &chat_of(&[line], cache.path())[..] else { panic!("one message") };
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 4);
+        assert_eq!((lines[0], lines[2]), ("compare", "with"));
+        assert!(lines[1].ends_with(".png") && lines[3].ends_with(".gif"), "{lines:?}");
+        // No placeholder for it: the picture still shows, ahead of the words.
+        let line = sent_line(&[gif, said("what is this?")], &[]);
+        let [text] = &chat_of(&[line], cache.path())[..] else { panic!("one message") };
+        let (first, rest) = text.split_once('\n').unwrap();
+        assert!(first.starts_with('/') && first.ends_with(".gif") && rest == "what is this?", "{text}");
+    }
+
+    #[test]
+    fn numbers_that_do_not_match_the_pictures_pair_them_in_order_and_spare_a_typed_placeholder() {
+        let cache = tempfile::tempdir().unwrap();
+        let gif = json!({"type": "image", "source": {"type": "base64", "media_type": "image/gif", "data": "R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=="}});
+        let line = sent_line(&[said("[Image #1] then [Image #2]"), png(crate::images::PIXEL), gif.clone()], &[7]);
+        let [text] = &chat_of(&[line], cache.path())[..] else { panic!("one message") };
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines.len() == 3 && lines[0].ends_with(".png") && lines[1] == "then" && lines[2].ends_with(".gif"), "{lines:?}");
+        let line = sent_line(&[said("[Image #5] beside [Image #6], unlike [Image #1]"), png(crate::images::PIXEL), gif], &[]);
+        let [text] = &chat_of(&[line], cache.path())[..] else { panic!("one message") };
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(lines[0].ends_with(".png") && lines[1] == "beside" && lines[2].ends_with(".gif"));
+        assert_eq!(lines[3], ", unlike [Image #1]", "the placeholder the person typed keeps its words");
+    }
+
+    #[test]
+    fn a_picture_that_cannot_be_written_leaves_its_placeholder() {
+        let cache = tempfile::tempdir().unwrap();
+        let huge = "A".repeat(crate::images::MAX_BYTES / 3 * 4 + 8);
+        for data in ["not base64!", huge.as_str()] {
+            let line = sent_line(&[said("[Image #1] why does it fail?"), png(data)], &[1]);
+            assert_eq!(chat_of(&[line], cache.path()), ["[Image #1] why does it fail?"]);
+        }
+        let svg = json!({"type": "image", "source": {"type": "base64", "media_type": "image/svg+xml", "data": crate::images::PIXEL}});
+        assert_eq!(chat_of(&[sent_line(&[said("[Image #1] and this"), svg], &[1])], cache.path()), ["[Image #1] and this"]);
+        assert!(files_in(cache.path()).is_empty());
+    }
+
+    #[test]
+    fn a_message_without_pictures_reads_as_before() {
+        let cache = tempfile::tempdir().unwrap();
+        let line = sent_line(&[said("Enforce the daily quota for ENG-412"), said("and [Image #1] stays words")], &[]);
+        assert_eq!(chat_of(&[line], cache.path()), ["Enforce the daily quota for ENG-412", "and [Image #1] stays words"]);
+        assert!(files_in(cache.path()).is_empty());
+        // A read that draws no conversation writes no picture.
+        let mut fold = ClaudeFold::new_in(Detail::Words, false);
+        fold.feed(&sent_line(&[said("[Image #1]look"), png(crate::images::PIXEL)], &[1]));
+        assert_eq!(fold.t.messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["[Image #1]look"]);
+        assert!(fold.images.is_none());
+    }
+
+    #[test]
+    fn a_codex_picture_takes_its_placeholders_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let content = json!([
+            {"type": "input_text", "text": "<image name=[Image #1]>"},
+            {"type": "input_image", "image_url": format!("data:image/png;base64,{}", crate::images::PIXEL)},
+            {"type": "input_text", "text": "</image>"},
+            {"type": "input_text", "text": "[Image #1] Enforce the daily quota like this"},
+        ]);
+        let path = write(
+            dir.path(),
+            "sessions/2026/11/03/rollout-2026-11-03T10-00-00-0b1e7c9a-1d2e-4f3a-8b4c-5d6e7f8a9b0c.jsonl",
+            &[
+                json!({"timestamp": "2026-11-03T10:00:00.000Z", "type": "session_meta", "payload": {"id": "0b1e7c9a-1d2e-4f3a-8b4c-5d6e7f8a9b0c", "cwd": "/r/api"}}),
+                json!({"timestamp": "2026-11-03T10:00:00.500Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": content}}),
+            ],
+        );
+        let t = read_codex_in(&path, Detail::Tools, false, Some(cache.path())).unwrap();
+        let written = files_in(cache.path());
+        assert_eq!(written.len(), 1);
+        let texts: Vec<&str> = t.messages.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, [format!("{}\nEnforce the daily quota like this", written[0].display())]);
+        let words = read_codex_in(&path, Detail::Words, false, None).unwrap();
+        assert_eq!(words.messages[0].text, "[Image #1] Enforce the daily quota like this", "a read with nowhere to write keeps the words");
     }
 
     #[test]
