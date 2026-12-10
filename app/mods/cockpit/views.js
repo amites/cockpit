@@ -3,6 +3,8 @@
 
 import Todo from "./todo.js";
 import Inbox from "./inbox.js";
+import GroupInbox from "./group-inbox.js";
+import GroupTodo from "./group-todo.js";
 import Sidebar from "./sidebar.js";
 import Palette from "./palette.js";
 import Menu from "./menu.js";
@@ -39,4 +41,4 @@ import Goto from "./goto.js";
 import Search from "./search.js";
 import Update from "./update.js";
 
-export const VIEWS = { code: Code, reader: Reader, inbox: Inbox, monitor: Monitor, "monitor-window": MonitorWindow, routines: Routines, mail: Mail, show: Show, review: Review, files: Files, changes: Git, recap: Recap, home: Home, status: Status, bell: Bell, activity: Activity, "agent-head": AgentHead, queue: Queue, runbook: Runbook, meetings: Meetings, todo: Todo, sidebar: Sidebar, palette: Palette, menu: Menu, kit: Kit, pane: PaneHeader, update: Update, chat: Chat, "chat-top": ChatTop, "side-peek": SidePeek, "panel-peek": PanelPeek, needs: Needs, settings: Settings, diagnostics: Settings, usage: Usage, start: Start, web: Web, goto: Goto, search: Search };
+export const VIEWS = { code: Code, reader: Reader, inbox: Inbox, "group-inbox": GroupInbox, "group-todo": GroupTodo, monitor: Monitor, "monitor-window": MonitorWindow, routines: Routines, mail: Mail, show: Show, review: Review, files: Files, changes: Git, recap: Recap, home: Home, status: Status, bell: Bell, activity: Activity, "agent-head": AgentHead, queue: Queue, runbook: Runbook, meetings: Meetings, todo: Todo, sidebar: Sidebar, palette: Palette, menu: Menu, kit: Kit, pane: PaneHeader, update: Update, chat: Chat, "chat-top": ChatTop, "side-peek": SidePeek, "panel-peek": PanelPeek, needs: Needs, settings: Settings, diagnostics: Settings, usage: Usage, start: Start, web: Web, goto: Goto, search: Search };

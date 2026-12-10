@@ -476,6 +476,11 @@ export default class Show {
   }
 
   openReview() {
+    // This copy shows the views of the agent in front (`followed`), so the review opens in that subject's panel. The
+    // flags are set as openPanel sets them (`cockpit.panel.open`, `cockpit.panel.child` in commands.js), so a subject
+    // leaving before the layout catches up keeps the review.
+    setShared("cockpit.panel.open", true);
+    setShared("cockpit.panel.child", "review");
     run("layout.show", { id: "panel" });
     run("layout.select", { stack: "panel-body", child: "review" });
   }

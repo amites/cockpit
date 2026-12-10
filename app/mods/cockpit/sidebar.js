@@ -13,6 +13,7 @@ import { option } from "./config.js";
 import { show, showWork, showPanes, screens, layoutName } from "./screens.js";
 import { togglePalette, openRecap, hint, keyFor, keyText, lend } from "./commands.js";
 import { inFront, windowHidden } from "./front.js";
+import { GROUP_APPS, SELECTED, selection, sameGroup } from "./groups.js";
 import { UpdateTag, pending as pendingUpdate } from "./update.js";
 import { SettingsLink } from "./doctor.js";
 import { openUsage, forAccount, rowInFront } from "./usage.js";
@@ -83,6 +84,8 @@ export function openPalette(cx) {
 export default class Sidebar {
   init(_props, cx) {
     this.spaces = DEFAULT_SPACES;
+    // The pinned spaces that show a project group's inbox or to-do, by space name (groups.js).
+    this.groupSpaces = {};
     this.counts = {};
     this.place = null;
     this.width = 268;
@@ -105,8 +108,9 @@ export default class Sidebar {
       } catch {}
       cx.notify();
     });
-    const onState = hub.followPinnedSpaces(cx, (spaces, cx) => {
+    const onState = hub.followPinnedSpaces(cx, (spaces, cx, groups) => {
       this.spaces = spaces;
+      this.groupSpaces = groups ?? {};
       cx.notify();
     });
     // The hub writes update.json every six hours; a window left open picks a newer cockpit up on its own.
@@ -209,8 +213,8 @@ export default class Sidebar {
     const remote = new Set(rows.filter((r) => r.remote).map((r) => r.address));
     setAgentOrder([...new Set(order)].filter((a) => !remote.has(a)));
 
-    const navItem = (child, label, icon, count, command, tone) => {
-      const on = active === child;
+    const navItem = (child, label, icon, count, command, tone, item = null) => {
+      const on = item?.group ? item.on : active === child;
       return h_flex()
         .id(`nav-${child}`)
         .h(30)
@@ -227,7 +231,8 @@ export default class Sidebar {
         .when(on, (e) => e.bg(k.selected))
         .when(!on, (e) => e.hover((s) => s.bg(k.accent).text_color(k.foreground)))
         .on_click((_e, cx) => {
-          show(child);
+          if (item) goTo(item);
+          else show(child);
           cx.notify();
         })
         .tooltip(hint(label, command))
@@ -251,7 +256,20 @@ export default class Sidebar {
         )
         .when(Boolean(count) && rail, (e) => e.child(div().absolute().top(4).right(6).size(7).rounded(4).bg(tone ?? k.ring)));
     };
-    const apps = this.spaces.filter((s) => APPS[s]).map((s) => ({ ...APPS[s], child: APPS[s].child ?? s, command: `cockpit.go:${APPS[s].child ?? s}` }));
+    const apps = this.spaces
+      .filter((s) => this.groupSpaces[s] || APPS[s])
+      .map((s) => {
+        const g = this.groupSpaces[s];
+        if (!g) return { ...APPS[s], child: APPS[s].child ?? s, command: `cockpit.go:${APPS[s].child ?? s}` };
+        // A group's space: its own screen per app, which follows the group the click wrote to shared state.
+        const screen = GROUP_APPS[g.app];
+        const picked = shared(SELECTED(g.app));
+        return { child: s, label: s, icon: g.icon ?? (g.app === "inbox" ? "inbox" : "list-todo"), command: null, screen, group: g, on: active === screen && sameGroup(picked, { id: g.group }) };
+      });
+    const goTo = (a) => {
+      if (a.group) setShared(SELECTED(a.group.app), selection(a.group));
+      show(a.screen ?? a.child);
+    };
     const badge = (child) => this.counts[child] ?? shared(`badge.${child}`) ?? null;
     const tone = (child) => { const t = badge(child)?.tone; return t ? k[t] ?? t : null; };
     const counts = countsOf(model.value);
@@ -309,11 +327,11 @@ export default class Sidebar {
       .when(rail, (e) =>
         e
           .children(lead.map((a) => navItem(a.child, a.label, a.icon, a.count, a.command, a.tone)))
-          .children(apps.map((a) => navItem(a.child, a.label, a.icon, badge(a.child)?.count || null, a.command, tone(a.child)))),
+          .children(apps.map((a) => navItem(a.child, a.label, a.icon, a.group ? null : badge(a.child)?.count || null, a.command, a.group ? null : tone(a.child), a))),
       )
       .when(!rail, (e) =>
         e.child(
-          this.appStrip(k, active, [...lead, ...apps.map((a) => ({ ...a, count: badge(a.child)?.count || null, tone: tone(a.child) }))]),
+          this.appStrip(k, active, [...lead, ...apps.map((a) => ({ ...a, count: a.group ? null : badge(a.child)?.count || null, tone: a.group ? null : tone(a.child) }))], goTo),
         ),
       )
       .child(div().h(1).my(8).bg(k.border))
@@ -331,7 +349,7 @@ export default class Sidebar {
   }
 
   /** The pinned apps as a row of tiles (label and key in the tooltip, count as a badge): the list below keeps the room. */
-  appStrip(k, active, items) {
+  appStrip(k, active, items, goTo = (a) => show(a.child)) {
     return h_flex()
       .id("app-strip")
       .gap(2)
@@ -340,7 +358,7 @@ export default class Sidebar {
       .bg(alpha(k.muted, 0.6))
       .children(
         items.map((a) => {
-          const on = active === a.child;
+          const on = a.group ? a.on : active === a.child;
           // Home (and Needs) stay first; the pinned apps move by drag and drop, the config's order following.
           const movable = a.child !== "home" && a.child !== "needs";
           const d = this.appDrag;
@@ -382,7 +400,7 @@ export default class Sidebar {
                 }),
             )
             .on_click((_e, cx) => {
-              show(a.child);
+              goTo(a);
               cx.notify();
             })
             .tooltip(hint(a.label, a.command))

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { linkify, linkOf, imagesIn, pathOf, fileAndLine, expand } from "../mods/cockpit/textlinks.js";
+import { linkify, linkOf, imagesIn, pathOf, fileAndLine, expand, resolveIn, candidates } from "../mods/cockpit/textlinks.js";
 
 test("bare paths and URLs become links, their sentence's punctuation left outside", () => {
   assert.equal(
@@ -68,4 +68,61 @@ test("prose with a drive word, a ratio, a time or a URL holding a drive path sta
 test("a Windows path with spaces, a dot-dot or a trailing slash links only its first segment run", () => {
   assert.equal(linkify(String.raw`C:\acme\api\ now`), String.raw`[C:\acme\api](file:///C:/acme/api)\ now`);
   assert.equal(linkOf(String.raw`C:\acme api\a b.md`), "file:///C:/acme%20api/a%20b.md");
+});
+
+const CWD = "/r/automation";
+
+test("with the agent's folder, a relative path links to the file under it, alone in a code span or in prose", () => {
+  assert.equal(
+    linkify("I wrote the plan to `ai/tasks/herdr-gui-remote.md`.", { cwd: CWD }),
+    "I wrote the plan to [`ai/tasks/herdr-gui-remote.md`](file:///r/automation/ai/tasks/herdr-gui-remote.md).",
+  );
+  assert.equal(
+    linkify("Then edit lib/quota.ex:12, and ../api/README.md.", { cwd: CWD }),
+    "Then edit [lib/quota.ex:12](file:///r/automation/lib/quota.ex:12), and [../api/README.md](file:///r/api/README.md).",
+  );
+  assert.equal(linkify("See ./docs/a.md", { cwd: "/r/x y" }), "See [./docs/a.md](file:///r/x%20y/docs/a.md)");
+});
+
+test("without a folder, or for prose and scheme-less hosts, a relative path stays text", () => {
+  assert.equal(linkify("edit `ai/tasks/plan.md`"), "edit `ai/tasks/plan.md`");
+  for (const prose of ["and/or", "a 3/4 cup", "TCP/IP", "see github.com/acme/README.md", "the ai/tasks folder", "`mix test`", "`plan.md`", "w/o it", "km/h."]) {
+    assert.ok(!linkify(prose, { cwd: CWD }).includes("file://"), `${prose} -> ${linkify(prose, { cwd: CWD })}`);
+  }
+});
+
+test("absolute paths and URLs link as before when a folder is given", () => {
+  assert.equal(linkify("Open /tmp/acme/a.md and https://acme.example/x/y.md", { cwd: CWD }), "Open [/tmp/acme/a.md](file:///tmp/acme/a.md) and [https://acme.example/x/y.md](https://acme.example/x/y.md)");
+  assert.equal(linkify("[plan](ai/tasks/plan.md)", { cwd: CWD }), "[plan](ai/tasks/plan.md)");
+});
+
+test("a relative path resolves under the folder, its dots folded, never above the root", () => {
+  assert.equal(resolveIn("/r/a/", "./b/../c.md"), "/r/a/c.md");
+  assert.equal(resolveIn("/r", "../../x.md"), null);
+  assert.equal(resolveIn(String.raw`C:\acme\api`, "lib/q.ex"), "C:/acme/api/lib/q.ex");
+});
+
+test("a long run of ./ stays fast, and underscore emphasis is not taken for a file", () => {
+  const t = Date.now();
+  linkify("./".repeat(100000), { cwd: CWD });
+  assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms`);
+  assert.ok(!linkify("_lib/a.ex_", { cwd: CWD }).includes("a.ex_]("));
+  assert.equal(linkify("see *lib/a.ex*", { cwd: CWD }), "see *[lib/a.ex](file:///r/automation/lib/a.ex)*");
+});
+
+test("a clicked file is looked for in the folders above the agent's, never above home", () => {
+  assert.deepEqual(candidates("/Users/me/ws/auto/integrations/ai/tasks/plan.md", "/Users/me/ws/auto/integrations", "/Users/me"), [
+    "/Users/me/ws/auto/integrations/ai/tasks/plan.md",
+    "/Users/me/ws/auto/ai/tasks/plan.md",
+    "/Users/me/ws/ai/tasks/plan.md",
+    "/Users/me/ai/tasks/plan.md",
+  ]);
+  assert.deepEqual(candidates("/tmp/x/a.md", "/Users/me/ws", "/Users/me"), ["/tmp/x/a.md"]);
+  assert.deepEqual(candidates("/Users/me/ws/a.md", null, "/Users/me"), ["/Users/me/ws/a.md"]);
+  assert.deepEqual(candidates("/opt/w/sub/a.md", "/opt/w/sub", "/Users/me"), ["/opt/w/sub/a.md"]);
+});
+
+test("no parent folders are tried without a home, or for a path that climbs with ..", () => {
+  assert.deepEqual(candidates("/h/a/b/x.md", "/h/a/b", ""), ["/h/a/b/x.md"]);
+  assert.deepEqual(candidates("/h/a/b/../../x.md", "/h/a/b", "/h"), ["/h/a/b/../../x.md"]);
 });

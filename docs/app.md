@@ -394,7 +394,12 @@ files and changes are ⌘⌥B away in both, and so is `web`, the Chromium side b
 split beside the agent opens the panel there, at least 600px wide, with its tab zoomed on the browser (`browser.js`,
 on the top bar's clock), and the chat's box keeps the keyboard. The panel put on another child or closed, the Tab
 screen, or another layout gives the tab back unzoomed; the Tab screen hands the browser back to the panel on the way
-back to the chat, and a browser closing closes its panel. Its own theme pair,
+back to the chat, and a browser closing closes its panel. Here the panel is the chat subject's (`panelFollows` in
+`commands.js`): whether it is open, its child, the file it opened last and the editor's tabs, unsaved edits included,
+go away with one subject and come back with it; a subject with none kept, the start box included, finds it closed, and
+no agent in view leaves it as it is. A plan opened for an agent not yet in front opens with that agent (`panelLater`).
+They are kept in shared `cockpit.panel.subjects`, the latest 40; unsaved text goes to files under the app folder's
+`data/cockpit/unsaved` (`unsaved.js`, 5 MB in all), which shared state names by ref. Its own theme pair,
 `themes/cockpit-chat.json` and `cockpit-chat-light.json`: near-monochrome greys with colour kept for what an agent is
 doing, and for the providers' own logos.
 
