@@ -593,23 +593,10 @@ export default class Search {
       .child(this.diff.render(cx, { narrow: true }));
   }
 
-  render(cx) {
-    this.locate(cx);
-    // Files' "Find in this folder": the folder becomes the files to include.
-    const asked = shared(SEARCH_IN);
-    if (asked?.at && asked.at !== this.askedAt) {
-      this.askedAt = asked.at;
-      cx.timer.after(0, (cx) => {
-        this.include.set_value(`${asked.folder}/**`);
-        this.filters = true;
-        this.query.focus();
-        if (this.query.value()) this.run(cx, true);
-        cx.notify();
-      });
-    }
-    const k = tokens();
+  /** The panel's header: its name, the repository, its actions and the full panel toggle. */
+  header(k) {
     const name = this.root ? this.root.split("/").pop() : "";
-    const header = h_flex()
+    return h_flex()
       .h(42)
       .flex_none()
       .pl(14)
@@ -649,6 +636,23 @@ export default class Search {
       )
       .child(Button("search-files", { icon: "folder", variant: "ghost", size: "icon-sm", tooltip: "Files  ⌃⌘4", onClick: () => openPanel("files") }))
       .children(PanelFull("search-full"));
+  }
+
+  render(cx) {
+    this.locate(cx);
+    // Files' "Find in this folder": the folder becomes the files to include.
+    const asked = shared(SEARCH_IN);
+    if (asked?.at && asked.at !== this.askedAt) {
+      this.askedAt = asked.at;
+      cx.timer.after(0, (cx) => {
+        this.include.set_value(`${asked.folder}/**`);
+        this.filters = true;
+        this.query.focus();
+        if (this.query.value()) this.run(cx, true);
+        cx.notify();
+      });
+    }
+    const k = tokens();
     return v_flex()
       .id("cockpit-search")
       .size_full()
@@ -662,7 +666,7 @@ export default class Search {
           cx.notify();
         }
       })
-      .child(header)
+      .child(this.header(k))
       .child(this.form(k))
       .child(this.status(k))
       .child(this.pending ? this.previewPane(k, cx) : this.results(k))

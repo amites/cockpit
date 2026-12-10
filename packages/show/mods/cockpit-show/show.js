@@ -12,7 +12,7 @@ import { layoutName, frontAgent, CHAT_SUBJECT, PENDING_VIEW } from "./screens.js
 import { tokens, alpha, TEXT, RADIUS, Icon, Badge, Button, Kbd, ChoiceKey, Empty, Toaster, Progress, Spinner, openMenu, dur, followDrag, PanelFull } from "./ui.js";
 import { Chart, Figures, zoomed, compact } from "./plot.js";
 import { parseFlowchart, flowGraph, laidOut, Graph, graphSize, Sequence, sequenceSize, ZoomPan } from "./diagram.js";
-import { keptViewport, viewportKey, viewportHeight, zoomKey, applyZoom, TOOLBAR } from "./zoompan.js";
+import { keptViewport, viewportKey, viewportHeight, zoomKey, applyZoom, layoutShape, refitOnShape, pruneViewports, TOOLBAR } from "./zoompan.js";
 import { DiffView } from "./diff.js";
 import { windowHidden } from "./front.js";
 import { CodeBlocks, segments } from "./codeblock.js";
@@ -206,6 +206,8 @@ export default class Show {
       if (before && before.name === view.name) this.toasts.push(cx, "The view was updated", { kind: "info", ms: 1800 });
     }
     if (this.focus !== null && this.focus >= view.blocks.length) this.focus = null;
+    // A block gone from the view takes its zoom and pan with it.
+    pruneViewports((this.zooms ??= new Map()), view.name, view.blocks);
     for (const b of view.blocks) {
       if (b.type === "choice") this.otherBox(b.n);
       if (b.type === "image" && b.src) this.ensure(b.src, cx);
@@ -952,23 +954,19 @@ export default class Show {
   }
 
   /**
-   * A graph's layout, turned top to bottom when it is a wide left-to-right chart in a narrow pane. A new layout (the text
-   * changed, or the pane's width turned it) fits the viewport `vp` again.
+   * A graph's layout, turned top to bottom when it is a wide left-to-right chart in a narrow pane. A turn fits the viewport
+   * `vp` again; a new status or label keeps its zoom and pan.
    */
   laid(b, g, room, vp) {
     const key = `${b.type}:${JSON.stringify(b.text ?? [b.nodes, b.edges, b.direction])}`;
     let L = laidOut(key, g);
     let size = graphSize(L);
-    let shape = key;
-    if (g.dir === "LR" && size.w * 0.7 > room) {
-      shape = `${key}:TB`;
-      L = laidOut(shape, { ...g, dir: "TB" });
+    const turned = g.dir === "LR" && size.w * 0.7 > room;
+    if (turned) {
+      L = laidOut(`${key}:TB`, { ...g, dir: "TB" });
       size = graphSize(L);
     }
-    if (vp.shape !== shape) {
-      if (vp.shape !== undefined) applyZoom(vp, "fit");
-      vp.shape = shape;
-    }
+    refitOnShape(vp, layoutShape(g.dir, turned));
     return { L, size };
   }
 
@@ -1031,7 +1029,7 @@ export default class Show {
       .child(swatch(div().w(14).h(9).rounded(3).border_1().border_color(k.input).bg(k.card), "To do"))
       .child(div().flex_1())
       .child(h_flex().gap(6).items_center().child(Progress(done / nodes.length, { color: k.done, w: narrow ? 64 : 110 })).child(`${Math.round((100 * done) / nodes.length)}%`));
-    const drawn = (scale) => Graph(`show-bp-${b.n}`, L, {
+    const drawn = (scale, tap) => Graph(`show-bp-${b.n}`, L, {
       scale,
       hovered: asking?.id ?? st.hovered ?? null,
       onHover: (id, cx) => {
@@ -1041,7 +1039,7 @@ export default class Show {
         }
       },
       // A press that panned the canvas is not a click on the box it ended on.
-      onClick: (node, cx) => !vp.panned && this.askAbout(b, node, cx),
+      onClick: tap((node, cx) => this.askAbout(b, node, cx)),
     });
     const composer = asking ? this.askCard(k, asking, narrow) : null;
     const height = viewportHeight(size, room, tallest, limits);

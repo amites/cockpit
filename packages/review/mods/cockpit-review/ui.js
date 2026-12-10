@@ -554,7 +554,6 @@ export function ActionBar(actions, { id = "actions" } = {}) {
     .children(actions.map((a, i) => Button(`${id}-${a.id ?? i}`, { label: a.label, icon: a.icon, kbd: a.kbd, variant: a.variant ?? (i === 0 ? "default" : "outline"), size: "sm", onClick: a.onClick, tooltip: a.tooltip })));
 }
 
-/** An app's header: icon tile, title and description, actions on the right. */
 /**
  * The side panel's full-width toggle for a panel view's header, as a list to pass to `children`: one button running
  * ⌃⌘0's command, or nothing where the layout has no side panel (a package's own copy).
@@ -567,6 +566,7 @@ export function PanelFull(id) {
   return [Button(id, { icon: look.icon, variant: "ghost", size: "icon-sm", tooltip: look.tooltip, onClick: () => run(PANEL_FULL_COMMAND, {}) })];
 }
 
+/** An app's header: icon tile, title and description, actions on the right. */
 export function PageHeader({ icon, title, description, aside, actions = [], sources, view, narrow = false } = {}) {
   const k = tokens();
   const chips = sources?.length ? SourceChips(sources, { view, narrow }) : null;

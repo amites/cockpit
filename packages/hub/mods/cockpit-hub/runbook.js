@@ -1285,6 +1285,30 @@ export default class Runbook {
       });
   }
 
+  /** The panel's header over a runbook: its progress ring, name and title, refresh, open, and the full panel toggle. */
+  panelHead(k, book) {
+    const r = book.refresh ?? {};
+    return h_flex()
+      .h(52)
+      .px(12)
+      .gap(10)
+      .flex_none()
+      .items_center()
+      .border_b_1()
+      .border_color(k.border)
+      .child(Ring(book.total ? book.done / book.total : 0, { size: 30, stroke: 3, color: book.todo ? k.ring : k.success, label: `${book.done}/${book.total}` }))
+      .child(
+        v_flex()
+          .flex_1()
+          .min_w(0)
+          .child(h_flex().gap(6).items_center().child(div().text_size(TEXT.xs).font_semibold().text_color(k.mutedFg).child(book.name)).when(Boolean(r.running), (e) => e.child(Spinner({ size: 11, color: k.working }))))
+          .child(div().truncate().text_size(TEXT.base).font_semibold().child(book.title)),
+      )
+      .child(Button("panel-refresh", { icon: "refresh", variant: "ghost", size: "icon-sm", tooltip: "Refresh  R", onClick: (_e, cx) => this.bookAct(cx, book.acts.find((a) => a.id === "refresh"), book) }))
+      .child(Button("panel-open", { icon: "external", variant: "ghost", size: "icon-sm", tooltip: "Open in Runbooks", onClick: () => hub.go({ app: "runbook", key: this.sel ?? book.slug }).catch(() => {}) }))
+      .children(PanelFull("runbook-full"));
+  }
+
   renderPanel(k, cx) {
     const book = this.book();
     let root = this.root(k);
@@ -1305,30 +1329,9 @@ export default class Runbook {
       );
     }
     if (this.sel === null || !this.stepOf(this.sel) || !this.sel.startsWith(`${book.slug}#`)) this.sel = this.firstOf(book);
-    const r = book.refresh ?? {};
     const keys = this.selectable();
     root = root
-      .child(
-        h_flex()
-          .h(52)
-          .px(12)
-          .gap(10)
-          .flex_none()
-          .items_center()
-          .border_b_1()
-          .border_color(k.border)
-          .child(Ring(book.total ? book.done / book.total : 0, { size: 30, stroke: 3, color: book.todo ? k.ring : k.success, label: `${book.done}/${book.total}` }))
-          .child(
-            v_flex()
-              .flex_1()
-              .min_w(0)
-              .child(h_flex().gap(6).items_center().child(div().text_size(TEXT.xs).font_semibold().text_color(k.mutedFg).child(book.name)).when(Boolean(r.running), (e) => e.child(Spinner({ size: 11, color: k.working }))))
-              .child(div().truncate().text_size(TEXT.base).font_semibold().child(book.title)),
-          )
-          .child(Button("panel-refresh", { icon: "refresh", variant: "ghost", size: "icon-sm", tooltip: "Refresh  R", onClick: (_e, cx) => this.bookAct(cx, book.acts.find((a) => a.id === "refresh"), book) }))
-          .child(Button("panel-open", { icon: "external", variant: "ghost", size: "icon-sm", tooltip: "Open in Runbooks", onClick: () => hub.go({ app: "runbook", key: this.sel ?? book.slug }).catch(() => {}) }))
-          .children(PanelFull("runbook-full")),
-      )
+      .child(this.panelHead(k, book))
       .child(v_flex().flex_1().min_h(0).px(4).child(this.scroller.view(`${this.scope}-list`, this.rows(k), keys.indexOf(this.sel), { padding: 6 })))
       .child(this.actionBar(k, cx));
     return this.overlays(root, k, cx);

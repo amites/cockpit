@@ -1845,8 +1845,10 @@ stretch of skips: it keeps the first skip's id).
   `+`/`=` and `-` zoom and `0` fits (`f` too on a blueprint); a chart's own `+`/`-`/`0` zoom its window of rows only
   while the chart is in focus. The zoom runs from 0.2x to 4x; Fit never draws a diagram larger than its own size nor
   below its floor (0.45x for flowcharts, 0.5x for sequence charts, 0.3x for a blueprint). Each block's zoom and pan are
-  kept per view and block place and type (`viewportKey`), so a rewrite of the view keeps them; a layout that changes
-  (new text, or a wide chart turned top to bottom in a narrow pane) fits again.
+  kept per view and block place and type (`viewportKey`), so a rewrite of the view (a box marked done, a label
+  reworded) keeps them; only a turn of the layout's direction (a wide chart turned top to bottom in a narrow pane) fits
+  again. A block that leaves its view drops its state, the 200 drawn latest are kept, and a zoomed view is pulled back
+  inside a box that shrank (the panel narrowed, the full panel left).
 - **The show tool in app mode** (the plugin's side): split the agent's pane with `pane.split {direction, pane, mod:
   "cockpit", props: {app: "show", name}}`, keep `{pane, terminal}` in `<name>.app` and write `terminal:
   $HC_TERMINAL_ID` into the spec. A session cockpit drives has no terminal: it runs with `COCKPIT_SESSION_KEY` (its

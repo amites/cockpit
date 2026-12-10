@@ -8,7 +8,7 @@ import { div, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { settings } from "herdr";
 import { tokens, alpha, TEXT, RADIUS, Button, followDrag } from "./ui.js";
-import { ZOOM, ZOOM_TIPS, shownView, applyZoom, zoomAt, panTo, pressOn, wheelFactor } from "./zoompan.js";
+import { ZOOM, ZOOM_TIPS, shownView, applyZoom, zoomAt, panTo, pressOn, wheelFactor, settle, tapOnly } from "./zoompan.js";
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Mermaid flowchart subset → { title, dir, nodes: Map<id, node>, edges: [] }
@@ -694,9 +694,10 @@ export function Sequence(id, block, { scale = 1 } = {}) {
 // A zoomable, pannable viewport for any diagram (zoompan.js has its arithmetic)
 
 /**
- * `draw(scale)` drawn into a clipped box `height` tall: a drag pans it, ⌘ (or ⌃) and the wheel or a pinch zoom about the
+ * `draw(scale, tap)` drawn into a clipped box `height` tall: a drag pans it, ⌘ (or ⌃) and the wheel or a pinch zoom about the
  * pointer, the corner toolbar zooms about the centre or fits. `st` is the block's kept viewport state (`keptViewport`),
  * `content` the drawing's size at scale 1, `width` the box's width until it is measured, `limits` the fit's {min, max}.
+ * `tap(fn)` wraps a click handler inside the drawing so the release ending a pan is not taken for a click.
  */
 export function ZoomPan(id, st, { content, width, height, draw, limits = { min: ZOOM.min, max: 1 }, backdrop = null }) {
   const k = tokens();
@@ -704,6 +705,7 @@ export function ZoomPan(id, st, { content, width, height, draw, limits = { min: 
   st.content = content;
   st.limits = limits;
   st.box = { w: st.measured ?? width, h: height };
+  settle(st);
   const view = shownView(st, content, st.box, limits);
   const at = (e) => ({ x: e.position.x / z, y: e.position.y / z });
   const under = (e) => (e.local_position ? { x: e.local_position.x / z, y: e.local_position.y / z } : { x: st.box.w / 2, y: st.box.h / 2 });
@@ -746,7 +748,7 @@ export function ZoomPan(id, st, { content, width, height, draw, limits = { min: 
   });
   return box
     .when(Boolean(backdrop), (e) => e.child(backdrop))
-    .child(div().absolute().left(view.x).top(view.y).child(draw(view.scale)))
+    .child(div().absolute().left(view.x).top(view.y).child(draw(view.scale, (fn) => tapOnly(st, fn))))
     .child(bar);
 }
 

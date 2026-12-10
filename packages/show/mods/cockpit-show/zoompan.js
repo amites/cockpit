@@ -110,13 +110,51 @@ export function viewportKey(viewName, block) {
   return `${viewName ?? ""}#${block?.n ?? ""}:${block?.type ?? ""}`;
 }
 
+/** How many viewport states a store keeps: the least recently drawn goes first. */
+export const KEPT = 200;
+
 /** The viewport state kept in `store` under `key`, made the first time: `{fit: true}` until zoomed or panned. */
 export function keptViewport(store, key) {
-  if (!store.has(key)) {
-    if (store.size > 200) store.delete(store.keys().next().value);
-    store.set(key, { fit: true, view: null, drag: null, panned: false });
-  }
-  return store.get(key);
+  let st = store.get(key);
+  if (st) store.delete(key);
+  else st = { fit: true, view: null, drag: null, panned: false };
+  store.set(key, st);
+  while (store.size > KEPT) store.delete(store.keys().next().value);
+  return st;
+}
+
+/** Drops the viewport states of view `viewName` whose block is no longer in `blocks`. */
+export function pruneViewports(store, viewName, blocks) {
+  const prefix = `${viewName ?? ""}#`;
+  const live = new Set((blocks ?? []).map((b) => viewportKey(viewName, b)));
+  for (const key of [...store.keys()]) if (key.startsWith(prefix) && !live.has(key)) store.delete(key);
+}
+
+/** A graph's layout direction as drawn: its own, or "TB" when a wide chart was turned top to bottom. */
+export function layoutShape(dir, turned) {
+  return turned ? "TB" : dir ?? "TB";
+}
+
+/**
+ * Fits a viewport state again when its layout's direction changed, the boxes then in other places altogether; a new
+ * status or label keeps the zoom and pan. True when it fitted again.
+ */
+export function refitOnShape(st, shape) {
+  const turned = st.shape !== undefined && st.shape !== shape;
+  st.shape = shape;
+  if (turned) applyZoom(st, "fit");
+  return turned;
+}
+
+/** Keeps a zoomed or panned view inside its box after the box or the content changed size (the full panel, a resize). */
+export function settle(st) {
+  if (st.fit || !st.view || !st.content || !st.box) return;
+  st.view = clampPan(st.view, st.content, st.box);
+}
+
+/** `fn` as a click handler that ignores the click ending a pan. */
+export function tapOnly(st, fn) {
+  return (...args) => (st.panned ? undefined : fn(...args));
 }
 
 /** The view a viewport state shows for this content in this box: the fitted one until the person zoomed or panned. */

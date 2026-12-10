@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import {
   ZOOM, PAN_SLOP, MIN_HEIGHT, clampScale, zoomAbout, zoomStep, fitView, viewportHeight, clampPan, pastSlop, press, dragTo, wheelFactor, zoomKey,
-  viewportKey, keptViewport, shownView, applyZoom, zoomAt, panTo, pressOn,
+  viewportKey, keptViewport, shownView, applyZoom, zoomAt, panTo, pressOn, KEPT, pruneViewports, layoutShape, refitOnShape, settle, tapOnly,
 } from "../mods/cockpit/zoompan.js";
 import { FULL_LOOK, PANEL_FULL_COMMAND, fullLook, isFull } from "../mods/cockpit/panel-full.js";
 
@@ -168,4 +168,66 @@ test("the full panel toggle reads maximize while the panel sits beside the agent
   assert.equal(isFull({ id: "panel" }, { id: "view" }), false, "beside the agent");
   assert.equal(isFull({ id: "panel", hidden: true }, { id: "view", hidden: true }), false, "a closed panel fills nothing");
   assert.equal(isFull(null, null), false, "no side panel in the layout");
+});
+
+test("a new status or label keeps the zoom and pan; only a turn of the layout's direction fits again", () => {
+  const st = drawn();
+  assert.equal(refitOnShape(st, layoutShape("LR", false)), false, "the first draw only notes the direction");
+  applyZoom(st, "in");
+  pressOn(st, { x: 0, y: 0 });
+  panTo(st, { x: 30, y: 0 });
+  const kept = { ...st.view };
+  // The blueprint marks a box done, or a label is reworded: same direction, so the same view.
+  assert.equal(refitOnShape(st, layoutShape("LR", false)), false);
+  assert.deepEqual(st.view, kept);
+  assert.equal(st.fit, false);
+  // The pane narrows and the wide chart turns top to bottom.
+  assert.equal(refitOnShape(st, layoutShape("LR", true)), true);
+  assert.equal(st.fit, true);
+  assert.equal(layoutShape("TB", false), "TB");
+  assert.equal(layoutShape(undefined, false), "TB");
+});
+
+test("the viewports of blocks gone from a view are dropped, other views' kept", () => {
+  const store = new Map();
+  const a = { n: 0, type: "flow" }, b = { n: 1, type: "sequence" };
+  keptViewport(store, viewportKey("plan", a));
+  keptViewport(store, viewportKey("plan", b));
+  keptViewport(store, viewportKey("other", a));
+  pruneViewports(store, "plan", [a]);
+  assert.deepEqual([...store.keys()].sort(), [viewportKey("other", a), viewportKey("plan", a)].sort());
+  pruneViewports(store, "plan", [{ n: 0, type: "table" }]);
+  assert.deepEqual([...store.keys()], [viewportKey("other", a)], "another type in the block's place drops it too");
+  pruneViewports(store, "pla", []);
+  assert.equal(store.size, 1, "a view whose name starts another's leaves that one alone");
+});
+
+test("the store keeps the most recently drawn viewports", () => {
+  const store = new Map();
+  for (let i = 0; i < KEPT; i++) keptViewport(store, `v#${i}:flow`);
+  const first = keptViewport(store, "v#0:flow");
+  keptViewport(store, "v#new:flow");
+  assert.equal(store.size, KEPT);
+  assert.equal(store.get("v#0:flow"), first, "drawn again lately: kept");
+  assert.equal(store.has("v#1:flow"), false, "the least recently drawn went");
+});
+
+test("a zoomed view is pulled back into a box that shrank, a fitted one left to fit", () => {
+  const st = drawn({ fit: false, view: { scale: 1, x: 380, y: 0 } });
+  st.box = { w: 200, h: 300 };
+  settle(st);
+  assert.equal(st.view.x, 160);
+  const fitted = drawn();
+  settle(fitted);
+  assert.equal(fitted.view, null);
+});
+
+test("a click handler wrapped for the viewport ignores the release that ends a pan", () => {
+  const st = drawn();
+  const got = [];
+  const click = tapOnly(st, (x) => got.push(x));
+  click(1);
+  st.panned = true;
+  click(2);
+  assert.deepEqual(got, [1]);
 });
