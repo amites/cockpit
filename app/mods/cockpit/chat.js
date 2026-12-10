@@ -3119,7 +3119,8 @@ export default class Chat {
           dialog: Boolean(this.dialog()) || this.hints().kind === "mirror",
           question: Boolean(row && this.model.shown(row)),
           live: Boolean(live),
-          indents: this.input.indents === true,
+          // Only while the Markdown box has the keyboard: elsewhere (the card, a button) Tab moves focus as it always did.
+          indents: this.input.indents === true && this.boxFocused === true,
           closes: Boolean(this.ending || this.handing || this.stoppable()),
           confirm: Boolean(this.confirm),
           next: this.nextKeys(),
