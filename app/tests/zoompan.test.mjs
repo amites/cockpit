@@ -5,7 +5,7 @@ import {
   ZOOM, PAN_SLOP, MIN_HEIGHT, clampScale, zoomAbout, zoomStep, fitView, viewportHeight, clampPan, pastSlop, press, dragTo, wheelFactor, zoomKey,
   viewportKey, keptViewport, shownView, applyZoom, zoomAt, panTo, pressOn, KEPT, pruneViewports, layoutShape, refitOnShape, settle, tapOnly,
 } from "../mods/cockpit/zoompan.js";
-import { FULL_LOOK, PANEL_FULL_COMMAND, fullLook, isFull } from "../mods/cockpit/panel-full.js";
+import { FULL_LOOK, PANEL_FULL_COMMAND, PANEL_CLOSE_COMMAND, fullLook, isFull } from "../mods/cockpit/panel-full.js";
 
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg ?? ""} ${a} ≈ ${b}`);
 const BOX = { w: 400, h: 300 };
@@ -161,6 +161,7 @@ test("a block's zoom and pan are kept across a rewrite of its view, not handed t
 
 test("the full panel toggle reads maximize while the panel sits beside the agent, minimize while it fills the window", () => {
   assert.equal(PANEL_FULL_COMMAND, "cockpit.panel-full");
+  assert.equal(PANEL_CLOSE_COMMAND, "cockpit.panel-close");
   assert.deepEqual(fullLook(false), { icon: "maximize", tooltip: "Fill the window (⌃⌘0)" });
   assert.deepEqual(fullLook(true), { icon: "minimize", tooltip: "Back to its size (⌃⌘0)" });
   assert.equal(fullLook(true), FULL_LOOK.on);

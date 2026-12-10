@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { drawing, loadMod } from "./vm.mjs";
-import { FULL_LOOK } from "../mods/cockpit/panel-full.js";
+import { FULL_LOOK, CLOSE_LOOK } from "../mods/cockpit/panel-full.js";
 
 const K = new Proxy({}, { get: () => "#888888" });
 const BESIDE = { id: "root", children: [{ id: "view" }, { id: "panel" }] };
@@ -75,8 +75,13 @@ test("the show view's header carries the full panel toggle, its look following t
   assert.ok(d.flat(button).some((e) => String(e?.path ?? "").includes(FULL_LOOK.on.icon)), "the minimize icon while full");
   handler(d, button, "on_click")({}, { stop_propagation() {} });
   assert.equal(JSON.stringify(d.runs.at(-1)), JSON.stringify(["cockpit.panel-full", {}]), "it runs ⌃⌘0's command");
+  const close = d.byId(s.header(K, null, false), "show-full-close");
+  assert.equal(d.made(close, "tooltip").at(-1)?.[0], CLOSE_LOOK.tooltip, "a close button beside it");
+  handler(d, close, "on_click")({}, { stop_propagation() {} });
+  assert.equal(JSON.stringify(d.runs.at(-1)), JSON.stringify(["cockpit.panel-close", {}]), "it closes the side panel");
   state.set("tree", NO_PANEL);
   assert.equal(d.byId(s.header(K, null, false), "show-full"), null, "no side panel in the layout, no toggle");
+  assert.equal(d.byId(s.header(K, null, false), "show-full-close"), null, "and no close button");
   s.panel = false;
   state.set("tree", BESIDE);
   assert.equal(d.byId(s.header(K, null, false), "show-full"), null, "a show pane of its own has none");
@@ -96,5 +101,11 @@ test("every panel view's header draws the full panel toggle", async () => {
     "search-full": () => make(mod.Search, { root: "/work/acme/api", folded: new Set(), query: input }).header(K),
     "code-full": () => make(mod.Code, { panel: true, docs: new Map(), tabs: [], wrap: false, finding: false, asking: false, saving: false, current: () => null }).tabStrip(K, false),
   };
-  for (const [id, draw] of Object.entries(heads)) assert.ok(d.ids(draw()).includes(id), `${id} in its header`);
+  for (const [id, draw] of Object.entries(heads)) {
+    const ids = d.ids(draw());
+    assert.ok(ids.includes(id), `${id} in its header`);
+    // The editor has its own close, which gives the panel back to what it showed before the file.
+    if (id === "code-full") assert.ok(!ids.includes(`${id}-close`) && ids.includes("code-close"), "the editor keeps its own close");
+    else assert.ok(ids.includes(`${id}-close`), `${id}-close in its header`);
+  }
 });

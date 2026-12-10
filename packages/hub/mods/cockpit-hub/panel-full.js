@@ -4,6 +4,12 @@
 /** The window command that has the side panel fill the work area, or go back to its width from before. */
 export const PANEL_FULL_COMMAND = "cockpit.panel-full";
 
+/** The window command that closes the side panel, the agent's view coming back first when the panel fills the window. */
+export const PANEL_CLOSE_COMMAND = "cockpit.panel-close";
+
+/** The close button's look beside the toggle. */
+export const CLOSE_LOOK = { icon: "x", tooltip: "Close the side panel" };
+
 /** The toggle's look while the panel sits beside the agent (`off`) and while it fills the work area (`on`). */
 export const FULL_LOOK = {
   off: { icon: "maximize", tooltip: "Fill the window (⌃⌘0)" },

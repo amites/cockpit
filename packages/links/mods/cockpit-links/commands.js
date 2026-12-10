@@ -95,6 +95,7 @@ export const CATALOGUE = [
   entry("cockpit.ticket", "This branch's ticket", "ticket", "This agent", "linear jira issue"),
   entry("cockpit.panel", "Side panel", "panel-right", "Side panel", "show review runbook files changes toggle"),
   entry("cockpit.panel-full", "Side panel: Full width", "maximize", "Side panel", "full window wide maximize expand review"),
+  entry("cockpit.panel-close", "Side panel: Close", "x", "Side panel", "close hide dismiss"),
   entry("cockpit.panel:show", "Side panel: Show", "layout", "Side panel", "charts tables diagrams"),
   entry("cockpit.panel:review", "Side panel: Review", "git-pull-request", "Side panel", "diff comments"),
   entry("cockpit.panel:runbook", "Side panel: Runbook", "book", "Side panel", "steps ticket"),
@@ -701,6 +702,7 @@ const WINDOW = {
   panel: () => togglePanel(null),
   "panel:": (name) => togglePanel(name),
   "panel-full": () => togglePanelFull(),
+  "panel-close": () => closePanel(),
   "doc:": (name, _cx, ctx) => {
     openPanel("show");
     run(ctx.person ? keyed(`cockpit.show:go:${name}`) : `cockpit.show:go:${name}`);
