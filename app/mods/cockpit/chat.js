@@ -24,7 +24,7 @@ import { ChatBox } from "./chatbox.js";
 import { windowsWords, forAccount } from "./usage.js";
 import { Started } from "./doctor.js";
 import { ChatStart } from "./chatstart.js";
-import { shiftEnter, nestEdit } from "./chat-lists.js";
+import { shiftEnter, nestEdit, newLineAt } from "./chat-lists.js";
 import { modelName, pickChips, modeOf, modeChoices, unaskedModes, asksLess, nextMode } from "./picks.js";
 import { statusMark } from "./chat-top.js";
 import { hint, keyText, panelFollows } from "./commands.js";
@@ -1387,7 +1387,11 @@ export default class Chat {
     const before = this.listText ?? "";
     this.listText = text;
     const at = this.input.selected_range?.()?.end;
-    if (at !== undefined) this.listEdit(nestEdit(before, text, at));
+    if (at === undefined) return;
+    // The Editor may not say "submit" for ⇧⏎: its new line, seen here, continues the list the same way. ⏎ never reaches
+    // the Editor (the chat's binding sends first), and a ⇧⏎ the submit already continued leaves nothing for this to do.
+    if (this.input.kind === "editor" && newLineAt(before, text, at)) return this.listEdit(shiftEnter(text, at));
+    this.listEdit(nestEdit(before, text, at));
   }
 
   /** The box's own submit: ⏎ sends what is typed without the new line the box just put in; ⇧⏎ continues a list or is a new line. */
