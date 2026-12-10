@@ -1,7 +1,8 @@
 // The side panel's activity bar: one icon per panel (Documents, Review, Runbook, Files, Changes, the Chromium browser
 // when it is the side browser, and in the reading layout the terminal-browser beside the agent), the shown one marked
 // by an accent edge, each with the badge its view publishes as shared `badge.<name>` = {count, tone}; a click switches
-// the panel. At the foot, one button has the panel fill the work area or go back beside the agent, the last closes it.
+// the panel; after them, the extra panels `app.panels` adds. At the foot, one button has the panel fill the work area
+// or go back beside the agent, the last closes it.
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -11,6 +12,7 @@ import { findNode, PANELS, closePanel, panelFull, togglePanelFull } from "./stat
 import { panelChild } from "./commands.js";
 import { BROWSER, browserIn } from "./browser.js";
 import { WEB } from "./web.js";
+import { extraPanels, extraItems, readExtras, withoutGone } from "./extras.js";
 
 const ITEMS = [
   { name: "show", icon: "layers", label: "Documents", key: "⌃⌘1" },
@@ -30,11 +32,43 @@ function present(item, tree) {
   return true;
 }
 
+/** How often the extra panels are read again, in ms. */
+const READ_MS = 5000;
+
 export default class Activity {
-  init() {
-    // The tab bar restores a space's panel only among these, so the cockpit's own panels survive a space switch.
+  init(_props, cx) {
+    this.keep();
+    this.look(cx);
+  }
+
+  /** The copy's clock: the extra panels are read again every few seconds, so an install reaches a window that stays open. */
+  tick(cx, now) {
+    if (now - (this.read ?? 0) >= READ_MS) this.look(cx);
+  }
+
+  /** Reads the extra panels from cockpit.json; a change redraws, and the ids that went leave `workspace.panels`. */
+  look(cx) {
+    this.read = Date.now();
+    const before = extraPanels().map((p) => p.id);
+    cx.spawn(async (cx) => {
+      if (!(await readExtras().catch(() => false))) return;
+      this.forget(before);
+      this.keep();
+      cx.notify();
+    });
+  }
+
+  /** Takes the ids of panels that are no longer listed out of `workspace.panels`. */
+  forget(before) {
     const panels = shared("workspace.panels");
-    const want = [...Object.values(PANELS), "project-files", "project-changes"];
+    const left = withoutGone(panels, before, extraPanels().map((p) => p.id));
+    if (Array.isArray(panels) && left.length !== panels.length) setShared("workspace.panels", left);
+  }
+
+  /** The tab bar restores a space's panel only among these, so the cockpit's own panels, and the extra ones, survive a space switch. */
+  keep() {
+    const panels = shared("workspace.panels");
+    const want = [...Object.values(PANELS), "project-files", "project-changes", ...extraPanels().map((p) => p.id)];
     const have = Array.isArray(panels) ? panels : ["files", "changes"];
     if (want.some((p) => !have.includes(p))) setShared("workspace.panels", [...new Set([...have, ...want])]);
   }
@@ -42,7 +76,7 @@ export default class Activity {
   /** Another layout has no such panels: its tab bar would try to restore one and fail. */
   close() {
     const panels = shared("workspace.panels");
-    const ours = [...Object.values(PANELS).filter((p) => p !== "files" && p !== "changes"), "project-files", "project-changes"];
+    const ours = [...Object.values(PANELS).filter((p) => p !== "files" && p !== "changes"), "project-files", "project-changes", ...extraPanels().map((p) => p.id)];
     if (Array.isArray(panels) && panels.some((p) => ours.includes(p))) setShared("workspace.panels", panels.filter((p) => !ours.includes(p)));
   }
 
@@ -79,7 +113,7 @@ export default class Activity {
       .border_l_1()
       .border_color(k.border)
       .bg(k.chrome)
-      .children(ITEMS.filter((i) => present(i, layout())).map(button))
+      .children([...ITEMS.filter((i) => present(i, layout())), ...extraItems(extraPanels(), (id) => Boolean(findNode(layout(), id)))].map(button))
       .child(div().flex_1())
       .child(
         h_flex()

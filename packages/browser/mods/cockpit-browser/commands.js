@@ -17,6 +17,7 @@ import { keyed, take } from "./person.js";
 import { openMenu } from "./ui.js";
 import { undoToast } from "./agentsui.js";
 import { projectPanels } from "./projects.js";
+import { extraPanels } from "./extras.js";
 import { MOD } from "./mod.js";
 
 /** The view that runs the window's commands in each layout: always shown there, and only once. */
@@ -668,7 +669,7 @@ const hasScreen = (layout, child) => Boolean(screensOf(layout)?.list.some((s) =>
 function argOk(name, arg, layout) {
   if (name === "go:") return arg === "work" || hasScreen(layout, arg);
   if (name === "via:") return arg.includes("|") && hasScreen(layout, arg.slice(0, arg.indexOf("|")));
-  if (name === "panel:") return has(PANELS, arg);
+  if (name === "panel:") return has(PANELS, arg) || (extraPanels().some((p) => p.id === arg) && Boolean(nodeOf(arg)));
   return true;
 }
 
