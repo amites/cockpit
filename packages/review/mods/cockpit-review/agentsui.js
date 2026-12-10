@@ -11,6 +11,7 @@ import { rowsOf, answerPayload, changed, CHANGED, agentStatus } from "./fleet.js
 import { tokens, alpha, TEXT, RADIUS, Icon, Spinner, ChoiceKey, Button, Checkbox, Chip, Mono, Markdown, TextField, dur, openMenu, iconOf } from "./ui.js";
 import { showWork, layoutName, readInChat, pinChat, PENDING_VIEW } from "./screens.js";
 import { QuotaGroups } from "./usage.js";
+import { panelLater } from "./commands.js";
 import { oneTimeKey, take } from "./person.js";
 
 // The agents, Home and queue views, followed once per window whichever copies ask (feed.js).
@@ -543,17 +544,20 @@ export const planNumber = (view) => Number(/-(\d+)$/.exec(view ?? "")?.[1]) || n
 
 /**
  * Opens a plan kept as a view of `row`'s session in the side panel: the agent comes into view first, so the panel
- * follows its session, then the panel goes to that view.
+ * follows its session, then the panel goes to that view. In Cockpit Chat, where the panel is the chat subject's, an
+ * agent not yet in front gets its panel kept open on the plan, and the panel opens with it rather than over the agent
+ * still in front; the pending view takes it to the plan once it follows that session.
  */
 export function openPlan(row, view) {
   pendView(row, view);
+  const later = panelLater(row.driven ? (row.handle ?? row.terminal) : row.address, "show");
   if (row.driven) readInChat(row.handle ?? row.terminal, null, true);
   else {
     pinChat(null);
     run("agent.focus", { terminal: row.address });
     showWork();
   }
-  run(`cockpit.doc:${view}`);
+  if (!later) run(`cockpit.doc:${view}`);
 }
 
 /** Tells the side panel to open on `view` once it follows `row`'s session. */

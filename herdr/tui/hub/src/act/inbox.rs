@@ -231,6 +231,47 @@ pub(crate) fn start_action(ctx: &mut Ctx, cwd: &str, label: &str, prompt: &str, 
     ctx.note(format!("started \"{label}\" in the actions space"));
 }
 
+/// The request's own local checkout, when its source named one that exists (a project group's rows).
+pub(crate) fn local_checkout(pr: &Value) -> Option<String> {
+    get(pr, "localPath").as_str().filter(|p| !p.is_empty() && is_dir(p)).map(str::to_string)
+}
+
+/// What an agent is asked to review a request of a host other than GitHub: its branch against its base, fetched in the
+/// checkout it starts in. Branch names come from the host, so they go into commands only when they are plain refs
+/// (letters, digits, `.`, `_`, `-`, `/`); otherwise the agent gets the request's URL alone.
+pub(crate) fn group_review_prompt(url: &str, branch: &str, base: &str) -> String {
+    let plain = |r: &str| !r.is_empty() && !r.starts_with('-') && r.chars().all(|c| c.is_ascii_alphanumeric() || "._-/".contains(c));
+    if plain(branch) && plain(base) {
+        format!(
+            "Review the merge request {url} in this checkout. Fetch it with `git fetch origin {branch} {base}`, then read \
+             `git diff origin/{base}...origin/{branch}` and the request's discussion. List the bugs and risks you find, most serious \
+             first. Post nothing and push nothing."
+        )
+    } else {
+        format!(
+            "Review the merge request {url} in this checkout: read its diff and discussion, then list the bugs and risks you find, \
+             most serious first. Post nothing and push nothing."
+        )
+    }
+}
+
+#[cfg(test)]
+mod group_review_tests {
+    use super::group_review_prompt;
+
+    #[test]
+    fn plain_branches_get_commands_and_others_the_url_alone() {
+        let url = "https://gitlab.test/acme/api/-/merge_requests/7";
+        assert!(group_review_prompt(url, "feat/x-1.2", "main").contains("git diff origin/main...origin/feat/x-1.2"));
+        for odd in ["feat/$(touch x)", "-upload-pack=x", "a b", "x`y`", ""] {
+            let prompt = group_review_prompt(url, odd, "main");
+            assert!(!prompt.contains("git fetch"), "{odd}: {prompt}");
+            assert!(prompt.contains(url));
+        }
+        assert!(!group_review_prompt(url, "feat/x", "$(x)").contains("git fetch"));
+    }
+}
+
 pub(crate) fn repo_dir(ctx: &Ctx, repo: &str) -> String {
     let path = format!("{}/{repo}", ctx.repos());
     if is_dir(&path) { path } else { ctx.repos() }
@@ -364,6 +405,22 @@ pub fn review(ctx: &mut Ctx, args: &[Value]) -> Res {
     let pr = arg(args, 0)?;
     let (repo, number) = (s(pr, "repo")?, s(pr, "number")?);
     let url = s(pr, "url")?;
+    // A project group's request is reviewed in its own checkout, by its branch, as its host is not GitHub's.
+    if let Some(local) = local_checkout(pr)
+        && pr["group"].is_string()
+    {
+        // The URL goes into the agent's prompt: a plain web address only.
+        if !(url.starts_with("https://") || url.starts_with("http://")) || url.chars().any(char::is_whitespace) {
+            return Err(format!("{repo}!{number} has no plain web address to review"));
+        }
+        let branch = s(pr, "branch")?;
+        let base = get(pr, "base").as_str().filter(|b| !b.is_empty()).unwrap_or("main").to_string();
+        let mut launch = Launch::new();
+        launch.env.push(format!("COCKPIT_REVIEW_PR={url}"));
+        launch.env.push(format!("COCKPIT_REVIEW_BRANCH={branch}"));
+        start_action(ctx, &local, &format!("\u{f441}  {repo}!{number}"), &group_review_prompt(&url, &branch, &base), &launch);
+        return Ok(());
+    }
     let target = if is_dir(&format!("{}/{repo}", ctx.repos())) { number.clone() } else { url.clone() };
     let dir = repo_dir(ctx, &repo);
     // The session reviews this PR, not whatever branch the checkout it runs in has: its links and facts follow the PR.

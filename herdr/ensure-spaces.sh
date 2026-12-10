@@ -13,7 +13,7 @@ if ! "$H" workspace list 2>/dev/null | jq -e '.result.workspaces' >/dev/null 2>&
 fi
 
 ensure() {
-  name=$1 label=$2 app=$3 cwd=${4:-$REPOS}
+  name=$1 label=$2 app=$3 cwd=${4:-$REPOS} group=${5:-}
   listed=$("$H" workspace list)
   ws=$(printf '%s' "$listed" | jq -r --arg n "$name" '[.result.workspaces[] | select(.label | endswith("  " + $n))][0].workspace_id // empty')
   # A space you opened yourself under that name becomes the pinned one, keeping its panes.
@@ -37,7 +37,7 @@ ensure() {
       # A clean line first: an app that died with mouse reporting on leaves mouse codes typed at the prompt.
       *zsh* | *bash* | *fish* | -sh*)
         "$H" pane send-keys "$pane" C-c >/dev/null 2>&1
-        "$H" pane run "$pane" "printf '\\033[?1003l\\033[?1006l\\033[?1000l'; clear; sh '$LINK/app.sh' space $app" >/dev/null
+        "$H" pane run "$pane" "printf '\\033[?1003l\\033[?1006l\\033[?1000l'; clear; ${group:+COCKPIT_GROUP=$group }sh '$LINK/app.sh' space $app" >/dev/null
         return 0 ;;
       "") sleep 1 ;;
       *) return 0 ;;
@@ -46,9 +46,14 @@ ensure() {
   done
 }
 
-printf '%s\n' "$SPACE_ROWS" | while IFS="$(printf '\037')" read -r name icon cwd; do
+printf '%s\n' "$SPACE_ROWS" | while IFS="$(printf '\037')" read -r name icon cwd group_app group; do
   [ -n "$name" ] || continue
   cwd=$(printf '%s' "$cwd" | sed "s|^~|$HOME|")
+  # A project group's space runs the app it names, for its group: its name is free.
+  case "$group_app" in
+    inbox) [ -n "$icon" ] || icon=$(printf '\357\200\234'); ensure "$name" "$icon  $name" inbox "$cwd" "$group" </dev/null; continue ;;
+    todo) [ -n "$icon" ] || icon=$(printf '\357\221\236'); ensure "$name" "$icon  $name" todo "$cwd" "$group" </dev/null; continue ;;
+  esac
   case "$name" in
     inbox) glyph='\357\200\234' app=inbox ;;
     terminal) glyph='\357\222\211' app="" ;;

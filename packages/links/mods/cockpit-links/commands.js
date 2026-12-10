@@ -8,7 +8,7 @@ import { show, showWork, screens, screensOf, layoutName, shownLayout, toggleSide
 import { shownScreen } from "./front.js";
 import { follow } from "./notify.js";
 import { openUpdate } from "./update.js";
-import { openCode } from "./code.js";
+import { openCode, CODE_PANEL } from "./code.js";
 import { openGoto } from "./goto.js";
 import { openSettings } from "./doctor.js";
 import { openUsage } from "./usage.js";
@@ -19,6 +19,7 @@ import { undoToast } from "./agentsui.js";
 import { projectPanels } from "./projects.js";
 import { extraPanels } from "./extras.js";
 import { MOD } from "./mod.js";
+import { GROUP_SCREENS, GROUP_APPS, SELECTED, selection } from "./groups.js";
 
 /** The view that runs the window's commands in each layout: always shown there, and only once. */
 export const RUNNER = { cockpit: "status", "cockpit-chat": "chat-top" };
@@ -325,6 +326,92 @@ export function togglePanel(name) {
   else openPanel(child);
 }
 
+// In Cockpit Chat the side panel belongs to the chat's subject: whether it is open, the child it shows, the file it
+// opened last and (code.js) the editor's tabs. Whatever opens, closes or moves the panel acts on the subject in front;
+// another subject coming in front puts that away and brings back its own, or a closed panel when it has none.
+
+/** Each subject's side panel, by `panelKey`: {open, child, code, tabs, active}, the latest ones kept. */
+export const PANEL_SUBJECTS = "cockpit.panel.subjects";
+/** The subject whose side panel the reading layout shows. */
+export const PANEL_SUBJECT = "cockpit.panel.subject";
+const KEPT_PANELS = 40;
+// Whether this run of the window has given the panel a subject yet: the first one takes the panel as it finds it. It
+// lives as long as the mod's runtime, so a switch to the other layout and back keeps it, and the chat's clock gives the
+// panel to a subject it took meanwhile.
+let adopted = false;
+// The subjects `panelLater` kept a panel open for before the first one: that one's opens as it comes in front.
+const laterFirst = new Set();
+// The subject last given the panel, and when: Herdr applies layout commands a moment later, so one leaving inside that
+// moment keeps what it was given, and what openPanel and closePanel flagged since, not what the layout still shows of
+// the subject before it. Past that moment the layout says, as it also takes changes that set no flag (a child picked
+// on the activity rail, the review opened from `show`).
+let given = { key: null, at: 0 };
+const SETTLING_MS = 600;
+
+/** A chat subject's key: its handle without `app:`; null for no agent in view. */
+export const panelKey = (subject) => (subject === null || subject === undefined || subject === "" ? null : String(subject).replace(/^app:/, ""));
+
+/** Merges into one subject's kept panel, as the newest unless `newest` is false (a write that is not a visit). */
+export function keepPanel(key, fields, { newest = true } = {}) {
+  const all = { ...(shared(PANEL_SUBJECTS) ?? {}) };
+  const was = all[key];
+  if (newest) delete all[key];
+  all[key] = { ...was, ...fields };
+  const keys = Object.keys(all);
+  for (const old of keys.slice(0, Math.max(0, keys.length - KEPT_PANELS))) delete all[old];
+  setShared(PANEL_SUBJECTS, all);
+}
+
+/**
+ * Gives the reading layout's side panel to `subject`: the one before keeps what the layout shows now, and the panel
+ * shows what `subject` left it at, closed when it has nothing kept. No agent in view leaves it to the last subject, so
+ * a tab settling on its agent does not close and reopen it. True when it moved.
+ */
+export function panelFollows(subject, tree) {
+  const key = panelKey(subject);
+  if (layoutName() !== "cockpit-chat" || key === null) return false;
+  let was = shared(PANEL_SUBJECT) ?? null;
+  if (!adopted) {
+    adopted = true;
+    const opens = laterFirst.has(key);
+    laterFirst.clear();
+    if (!opens) {
+      if (was !== key) setShared(PANEL_SUBJECT, key);
+      return false;
+    }
+    was = null;
+  }
+  if (was === key) return false;
+  const settling = given.key === was && Date.now() - given.at < SETTLING_MS;
+  const open = settling ? shared(PANELED) === true : panelOpen(tree);
+  const shown = settling ? (shared(PANEL_CHILD) ?? null) : (nodeOf("panel-body", tree)?.active ?? shared(PANEL_CHILD) ?? null);
+  if (was !== null) keepPanel(was, { open, child: shown, code: shared(CODE_PANEL) ?? null });
+  const next = shared(PANEL_SUBJECTS)?.[key] ?? null;
+  const child = next?.child ?? PANELS.show;
+  setShared(PANEL_SUBJECT, key);
+  setShared(PANEL_CHILD, child);
+  setShared(PANELED, Boolean(next?.open));
+  setShared(CODE_PANEL, next?.code ?? null);
+  // While the layout may still be catching up, its tree cannot say a command is not needed.
+  if (settling || shown !== child) run("layout.select", { stack: "panel-body", child });
+  if (settling || open !== Boolean(next?.open)) run(next?.open ? "layout.show" : "layout.hide", { id: "panel" });
+  given = { key, at: Date.now() };
+  return true;
+}
+
+/**
+ * Keeps the side panel open on that child for `subject` when Cockpit Chat has another subject in front, to show when
+ * `subject` comes in front rather than over the one in front; before the chat has had a subject, the panel opens when
+ * `subject` is the first. True when it did; false leaves the opening to the caller.
+ */
+export function panelLater(subject, name) {
+  const key = panelKey(subject);
+  if (layoutName() !== "cockpit-chat" || key === null || (adopted && key === shared(PANEL_SUBJECT))) return false;
+  keepPanel(key, { open: true, child: panelChild(name) });
+  if (!adopted) laterFirst.add(key);
+  return true;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Overlays
 
@@ -587,6 +674,20 @@ function setAside(cx, person, back, named = null, wait = null) {
   });
 }
 
+/** Shows a project group's screen for `app:id`: the pinned space that names it, else nothing. */
+async function openGroup(arg) {
+  const [app, ...rest] = String(arg).split(":");
+  const id = rest.join(":");
+  let pinned = null;
+  try {
+    pinned = await hub.pinnedConfig();
+  } catch {}
+  const found = Object.values(pinned?.groups ?? {}).find((g) => g.app === app && g.group === id);
+  if (!found) return;
+  setShared(SELECTED(app), selection(found));
+  show(GROUP_APPS[app]);
+}
+
 /** The window's commands in both layouts; a name ending in ":" takes the rest of the command as its argument. */
 const WINDOW = {
   palette: (_a, cx) => togglePalette(cx),
@@ -605,6 +706,8 @@ const WINDOW = {
   },
   // `go:work` is where you deal with an agent in either layout: the panes in one, the chat in the other.
   "go:": (child) => show(child === "work" ? screens().work : child),
+  // `group:<inbox|todo>:<group id>` shows that project group's inbox or to-do, as its pinned space in the sidebar does.
+  "group:": (arg, cx) => cx.spawn(async () => openGroup(arg)),
   // `via:<screen>|<command>`: that screen first, then the command to its view (the palette's chat entries).
   "via:": (arg, cx, ctx) => handOn(arg.slice(0, arg.indexOf("|")), arg.slice(arg.indexOf("|") + 1), cx, ctx.person),
   // The agent in front leaves what needs you until it asks something new; `dismiss:back[:<terminal>]` brings it back.
@@ -706,7 +809,7 @@ export function available(layout, c, { driven = false } = {}) {
 /** Puts `cockpit.app` back on a screen of the shown layout: one carried over from the other layout names none of its. */
 export function settle() {
   const s = screens();
-  const valid = (child) => s.list.some((x) => x.child === child);
+  const valid = (child) => GROUP_SCREENS.includes(child) || s.list.some((x) => x.child === child);
   if (valid(shared("cockpit.app"))) return;
   const shown = shownScreen();
   setShared("cockpit.app", valid(shown) ? shown : s.first);

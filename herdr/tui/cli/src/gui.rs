@@ -66,7 +66,7 @@ pub fn register() {
     cockpit_agents::gui::on_rest(crate::queue::rested);
     views::register(Def {
         name: "inbox",
-        docs: &["inbox", "ci", "brief"],
+        docs: &["inbox", "ci", "brief", "groups"],
         dirs: cockpit_inbox::gui::dirs,
         build: cockpit_inbox::gui::view,
         act: cockpit_inbox::gui::act,

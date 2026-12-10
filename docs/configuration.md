@@ -19,7 +19,7 @@ tools are not mapped.
 | `start.branch` | `{prefix}/{key}-{slug}` | The branch Start work makes for a ticket or a prompt: `{key}` is the ticket's key, `{slug}` a few words of its title or the prompt, and an empty part drops out. A branch name the tracker gives wins over it. |
 | `start.prefix` | `""` | What `{prefix}` stands for, such as `me`. |
 | `start.setup` | `{}` | A command per repo, by its folder name (`{"api": "npm ci"}`), that Start work runs in a new worktree before the agent. A new or changed command is asked about once, and a fork's PR runs it only when asked. |
-| `spaces` | inbox, terminal, actions, to-do, runbook, meetings | The pinned herdr spaces, in order. A string, or `{name, cwd, icon, key}` for one of your own. `monitor`, `routines`, `review` and `mail` are the other built-in ones. |
+| `spaces` | inbox, terminal, actions, to-do, runbook, meetings | The pinned herdr spaces, in order. A string, or `{name, cwd, icon, key}` for one of your own. `monitor`, `routines`, `review` and `mail` are the other built-in ones. `{name, app, group}` with `app` `inbox` or `todo` runs a [project group](groups.md)'s inbox or to-do in that space. |
 | `editor` | `code` | The command the palette's "open in your editor" runs. |
 | `density` | `comfortable` | `compact` puts a row's buttons on the row itself and fits more rows. |
 | `herdrPluginRoot` | `""` | The herdr plugin folder; empty lets the mod find it in herdr's registry. |
@@ -43,6 +43,7 @@ itself and need no `tools`.
 | `platform` | Deploys and preview environments: `previewPrefix`, `previewDashboardUrl`, `workflowUrl`, `previewDefaults`. |
 | `metabase`, `datadog` | `{server}` — the connectors `show` panes refresh from. |
 | `servers` | The MCP servers cockpit calls itself, with their URL or command. Written by setup for agents other than Claude Code. |
+| `groups` | [Project groups](groups.md): each a folder with its own code requests and to-do tasks, read through scripts or servers of its own and shown in spaces of their own. |
 | `refresh` | Seconds between fetches, per source (`github`, `tickets`, `ci`, `mail`, `calendar`, `platform`, `monitor`). |
 
 ## What cockpit does on its own

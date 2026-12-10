@@ -319,6 +319,10 @@ fn mutate(query: &str, vars: &[(&str, &str)]) -> Res {
 /// A merge, ready or draft through the code host's MCP server, when the hub reaches one (`code` in the config); None
 /// when the PRs are GitHub's.
 fn by_code_server(ctx: &mut Ctx, verb: &str, pr: &Value, done: &str) -> Option<Res> {
+    // A project group's request goes through that group's own source, never GitHub's or another group's.
+    if let Some(id) = pr["group"].as_str() {
+        return Some(by_group(ctx, id, verb, pr, done));
+    }
     let raw = files::load(&files::config_dir().join("config.json")).unwrap_or(Value::Null);
     let server = crate::feed::mcp::server(&raw, &ctx.cfg.0, "code")?;
     use cockpit_connectors::{code, tools::Mapped};
@@ -326,6 +330,30 @@ fn by_code_server(ctx: &mut Ctx, verb: &str, pr: &Value, done: &str) -> Option<R
     let outcome = crate::feed::mcp::with(&server, async |c| code::act(&Mapped { connection: c, section: &mapping }, verb, pr).await);
     let repo = pr["repo"].as_str().unwrap_or_default().to_string();
     Some(outcome.map(|()| after_change(ctx, format!("{repo}#{} {done}", text(&pr["number"])))))
+}
+
+/// A merge, ready or draft through a project group's code source (a script or an MCP server); a verb the group maps
+/// no tool for is refused, so a group without `merge` never merges from cockpit.
+fn by_group(ctx: &mut Ctx, id: &str, verb: &str, pr: &Value, done: &str) -> Res {
+    use cockpit_connectors::script::Script;
+    use cockpit_connectors::{block_on, code, tools::Mapped};
+    let group = crate::feed::groups::group(id).ok_or_else(|| format!("no group {id} in the config"))?;
+    let section = group.code.as_ref().ok_or_else(|| format!("{} has no code source", group.name))?;
+    let mapping = crate::feed::groups::code_mapping(section);
+    match Script::of(section) {
+        Some(script) => block_on(code::act(&script, verb, pr))?,
+        None => {
+            let raw = files::load(&files::config_dir().join("config.json")).unwrap_or(Value::Null);
+            let name = section["server"].as_str().unwrap_or_default();
+            let server = cockpit_connectors::Server::from_entry(&raw["servers"][name])
+                .filter(cockpit_connectors::Server::is_ready)
+                .ok_or_else(|| format!("{}: no ready server {name}", group.name))?;
+            crate::feed::mcp::with(&server, async |c| code::act(&Mapped { connection: c, section: &mapping }, verb, pr).await)?;
+        }
+    }
+    let repo = pr["slug"].as_str().or(pr["repo"].as_str()).unwrap_or_default().to_string();
+    after_change(ctx, format!("{repo}!{} {done}", text(&pr["number"])));
+    Ok(())
 }
 
 pub fn merge(ctx: &mut Ctx, args: &[Value]) -> Res {
