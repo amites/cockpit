@@ -14,7 +14,7 @@ import * as base from "gpui-base";
 import { exec, readTextFile, writeTextFile, watchFolder, theme, settings, props, run, panes, home, shared, setShared, appHome, focused, layout, window as win } from "herdr";
 import * as hub from "./hub.js";
 import { take } from "./person.js";
-import { tokens, alpha, TEXT, RADIUS, Icon, Button, TextField, Toaster, Toggle, Skeleton, Empty, openMenu } from "./ui.js";
+import { tokens, alpha, TEXT, RADIUS, Icon, Button, TextField, Toaster, Toggle, Skeleton, Empty, openMenu, PanelFull } from "./ui.js";
 import { layoutName, CHAT_SUBJECT } from "./screens.js";
 import { lent, panelOpen } from "./commands.js";
 import { findNode, openPanel, closePanel } from "./status.js";
@@ -836,6 +836,7 @@ export default class Code {
       .when(md, (e) => e.child(Button("code-md", { icon: d.mdMode === "preview" ? "pencil" : "eye", variant: "ghost", size: "icon-sm", tooltip: `${{ split: "Side by side", preview: "Preview", edit: "Source" }[d.mdMode]}  ⌘⇧V`, onClick: (_e, cx) => ((d.mdMode = MD_NEXT[d.mdMode]), cx.notify()) })))
       .child(Button("code-ask", { icon: "message-square", variant: this.asking ? "secondary" : "ghost", size: "icon-sm", tooltip: "Ask the agent about this file, or the lines selected  ⌘⇧A", onClick: (_e, cx) => (this.asking ? ((this.asking = false), cx.notify()) : this.askAbout(cx)) }))
       .child(Button("code-save", { label: this.saving ? "Saving…" : "Save", size: "sm", variant: d?.dirty ? "default" : "ghost", disabled: !d?.dirty || d?.readonly, tooltip: "Save  ⌘S", onClick: (_e, cx) => this.save(cx) }))
+      .children(this.panel ? PanelFull("code-full") : [])
       .child(Button("code-close", { icon: "x", variant: "ghost", size: "icon-sm", tooltip: "Close the editor", onClick: () => this.closePane() }));
   }
 

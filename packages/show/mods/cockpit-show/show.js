@@ -9,9 +9,10 @@ import { exec, appHome, focused, run, readTextFile, layout, shared, setShared, p
 import * as hub from "./hub.js";
 import { take } from "./person.js";
 import { layoutName, frontAgent, CHAT_SUBJECT, PENDING_VIEW } from "./screens.js";
-import { tokens, alpha, TEXT, RADIUS, Icon, Badge, Button, Kbd, ChoiceKey, Empty, Toaster, Progress, Spinner, openMenu, dur, followDrag } from "./ui.js";
+import { tokens, alpha, TEXT, RADIUS, Icon, Badge, Button, Kbd, ChoiceKey, Empty, Toaster, Progress, Spinner, openMenu, dur, followDrag, PanelFull } from "./ui.js";
 import { Chart, Figures, zoomed, compact } from "./plot.js";
-import { parseFlowchart, flowGraph, laidOut, Graph, graphSize, Sequence, sequenceSize, fit } from "./diagram.js";
+import { parseFlowchart, flowGraph, laidOut, Graph, graphSize, Sequence, sequenceSize, ZoomPan } from "./diagram.js";
+import { keptViewport, viewportKey, viewportHeight, zoomKey, applyZoom, TOOLBAR } from "./zoompan.js";
 import { DiffView } from "./diff.js";
 import { windowHidden } from "./front.js";
 import { CodeBlocks, segments } from "./codeblock.js";
@@ -97,6 +98,8 @@ export default class Show {
     // person moves to it or clicks it.
     this.pointed = false;
     this.ui = new Map();
+    // Each diagram's zoom and pan, kept across rewrites of its view (zoompan.js's `viewportKey`).
+    this.zooms = new Map();
     this.live = new Map();
     this.diffs = new Map();
     this.images = new Map();
@@ -224,6 +227,16 @@ export default class Show {
     const key = `${this.view()?.name}:${this.view()?.at}:${b.n}`;
     if (!this.ui.has(key)) this.ui.set(key, { ...init });
     return this.ui.get(key);
+  }
+
+  /** A diagram block's viewport state: its zoom and pan, kept while its view rewrites it. */
+  viewport(b) {
+    return keptViewport(this.zooms, viewportKey(this.view()?.name, b));
+  }
+
+  /** How tall a diagram's viewport may grow: the pane's height less the room the card and the view's header take. */
+  roomBelow(reserved = 220) {
+    return Math.max(200, (this.height ?? 800) - reserved);
   }
 
   liveKey(b) {
@@ -533,20 +546,9 @@ export default class Show {
           }
           return true;
         }
-        const scale = st.scale ?? st.fitted ?? 1;
-        if (key === "+" || key === "=" || key === "shift-=") st.scale = Math.min(2, scale * 1.2);
-        else if (key === "-") st.scale = Math.max(0.3, scale / 1.2);
-        else if (key === "0" || key === "f") st.scale = null;
-        else return false;
-        return true;
+        return applyZoom(this.viewport(b), key === "f" ? "fit" : zoomKey(key));
       }
-      case "flow": case "mermaid": case "sequence": {
-        if (key === "+" || key === "=" || key === "shift-=") st.scale = Math.min(2, (st.scale ?? 1) * 1.2);
-        else if (key === "-") st.scale = Math.max(0.3, (st.scale ?? 1) / 1.2);
-        else if (key === "0") st.scale = null;
-        else return false;
-        return true;
-      }
+      case "flow": case "mermaid": case "sequence": return applyZoom(this.viewport(b), zoomKey(key));
       case "choice": {
         if (st.sent || b.answered) return false;
         const opts = b.options ?? [];
@@ -671,7 +673,8 @@ export default class Show {
         .when(Boolean(view), (e) => e.child(div().truncate().text_size(TEXT.xs).text_color(k.mutedFg).child(`${view.name} · ${hhmm(view.at)} · ${view.blocks.length} block${view.blocks.length === 1 ? "" : "s"}`))))
       .when(Boolean(view?.url), (e) => e.child(Button("show-page", { icon: "external", label: narrow ? undefined : "Page", size: narrow ? "icon-sm" : "sm", variant: "ghost", kbd: narrow ? undefined : "o", tooltip: `Open ${view.url}`, onClick: () => this.openUrl(view.url) })))
       .child(Button("show-review", { icon: "git-compare", size: "icon-sm", variant: "ghost", tooltip: "Review the agent's changes (r)", onClick: () => this.openReview() }))
-      .when(Boolean(this.name), (e) => e.child(Button("show-hide", { icon: "x", size: "icon-sm", variant: "ghost", tooltip: "Hide (q): Documents in the status bar brings it back", onClick: () => this.hide() })));
+      .when(Boolean(this.name), (e) => e.child(Button("show-hide", { icon: "x", size: "icon-sm", variant: "ghost", tooltip: "Hide (q): Documents in the status bar brings it back", onClick: () => this.hide() })))
+      .children(this.panel ? PanelFull("show-full") : []);
     if (tabs.length < 2) return head;
     const strip = h_flex().id("show-tabs").h(36).flex_none().px(8).gap(4).items_center().border_b_1().border_color(k.border).overflow_x_scrollbar()
       .children(tabs.map((t) => {
@@ -760,12 +763,6 @@ export default class Show {
           btn("zin", "zoom-in", "Zoom in (+)", (_e, cx) => { st.window = zoomed(st.window, total, st.hover, true); cx.notify(); }),
         ].concat(st.window ? [btn("zall", "maximize", "Every point (0)", (_e, cx) => { st.window = null; cx.notify(); })] : []) : [];
       }
-      case "flow": case "mermaid": case "sequence":
-        return [
-          btn("dout", "zoom-out", "Smaller (−)", (_e, cx) => { st.scale = Math.max(0.3, (st.scale ?? this.fitted ?? 1) / 1.2); cx.notify(); }),
-          btn("din", "zoom-in", "Larger (+)", (_e, cx) => { st.scale = Math.min(2, (st.scale ?? this.fitted ?? 1) * 1.2); cx.notify(); }),
-          btn("dfit", "scan", "Fit to the pane (0)", (_e, cx) => { st.scale = null; cx.notify(); }),
-        ];
       case "compare": return [btn("side", st.side ? "square-split" : "columns", st.side ? "Overlay with a slider (s)" : "Side by side (s)", (_e, cx) => { st.side = !st.side; cx.notify(); })];
       case "diff": {
         const d = this.diff(b);
@@ -954,24 +951,34 @@ export default class Show {
     }).when(Boolean(st.window), (e) => e.child(div().text_size(TEXT.xs).text_color(k.mutedFg).child(`rows ${st.window.start + 1}–${st.window.start + st.window.len} of ${data.labels.length} · 0 shows them all`)));
   }
 
-  /** A graph's layout and the scale it draws at: fitted to `room` until zoomed. */
-  laid(b, g, st, room, min, turns) {
+  /**
+   * A graph's layout, turned top to bottom when it is a wide left-to-right chart in a narrow pane. A new layout (the text
+   * changed, or the pane's width turned it) fits the viewport `vp` again.
+   */
+  laid(b, g, room, vp) {
     const key = `${b.type}:${JSON.stringify(b.text ?? [b.nodes, b.edges, b.direction])}`;
     let L = laidOut(key, g);
     let size = graphSize(L);
-    // A wide left-to-right chart in a narrow pane reads better top to bottom than shrunk.
-    if (g.dir === "LR" && turns && size.w * 0.7 > room) {
-      L = laidOut(`${key}:TB`, { ...g, dir: "TB" });
+    let shape = key;
+    if (g.dir === "LR" && size.w * 0.7 > room) {
+      shape = `${key}:TB`;
+      L = laidOut(shape, { ...g, dir: "TB" });
       size = graphSize(L);
     }
-    return { L, size, scale: st.scale ?? fit(size.w, room, min) };
+    if (vp.shape !== shape) {
+      if (vp.shape !== undefined) applyZoom(vp, "fit");
+      vp.shape = shape;
+    }
+    return { L, size };
   }
 
   graph(k, b, g, room) {
     if (!g.nodes.size) return this.callout(k, "info", k.mutedFg, "This diagram has no nodes.");
     const st = this.state(b);
-    const { L, scale } = this.laid(b, g, st, room, 0.45, st.scale == null);
-    const drawn = Graph(`show-g-${b.n}`, L, {
+    const vp = this.viewport(b);
+    const { L, size } = this.laid(b, g, room, vp);
+    const limits = { min: 0.45, max: 1, top: TOOLBAR };
+    const drawn = (scale) => Graph(`show-g-${b.n}`, L, {
       scale,
       hovered: st.hovered ?? null,
       onHover: (id, cx) => {
@@ -982,17 +989,18 @@ export default class Show {
       },
     });
     const done = [...g.nodes.values()].filter((n) => n.status === "done").length;
+    const height = viewportHeight(size, room, this.roomBelow(), limits);
     return v_flex().gap(6).w_full()
       .when(Boolean(g.title), (e) => e.child(div().text_size(TEXT.sm).text_color(k.mutedFg).child(g.title)))
-      .child(div().id(`show-gbox-${b.n}`).w_full().overflow_x_scrollbar().child(div().p(4).child(drawn)))
+      .child(ZoomPan(`show-gbox-${b.n}`, vp, { content: size, width: room, height, draw: drawn, limits }))
       .when(done > 0, (e) => e.child(h_flex().gap(8).items_center().child(Progress(done / g.nodes.size, { color: k.done, w: 120 })).child(div().text_size(TEXT.xs).text_color(k.mutedFg).child(`${done} of ${g.nodes.size} done`))));
   }
 
   sequence(k, b, room) {
-    const st = this.state(b);
     const size = sequenceSize(b);
-    const scale = st.scale ?? fit(size.w, room, 0.5);
-    return div().id(`show-seq-${b.n}`).w_full().overflow_x_scrollbar().child(Sequence(`show-s-${b.n}`, b, { scale }));
+    const limits = { min: 0.5, max: 1, top: TOOLBAR };
+    const height = viewportHeight(size, room, this.roomBelow(), limits);
+    return ZoomPan(`show-seq-${b.n}`, this.viewport(b), { content: size, width: room, height, draw: (scale) => Sequence(`show-s-${b.n}`, b, { scale }), limits });
   }
 
   // Blueprint: the session's plan, which it keeps current; a click on a box asks it for a change there -----------------
@@ -1001,32 +1009,21 @@ export default class Show {
     const g = parseFlowchart(b.text);
     if (!g.nodes.size) return this.callout(k, "info", k.mutedFg, "This blueprint has no boxes yet.");
     const st = this.state(b);
+    const vp = this.viewport(b);
     // The canvas fits the pane's height (header, legend and foot stay in view); Fit fits the plan into it both ways.
-    const tallest = Math.max(200, (this.height ?? 800) - (this.asking?.n === b.n ? (narrow ? 390 : 360) : 250));
-    const { L, size } = this.laid(b, g, st, room, 0.3, true);
-    st.fitted = Math.max(0.3, Math.min(fit(size.w, room, 0.3), (tallest - 24) / size.h));
-    const scale = st.scale ?? st.fitted;
+    const tallest = this.roomBelow(this.asking?.n === b.n ? (narrow ? 390 : 360) : 250);
+    const { L, size } = this.laid(b, g, room, vp);
+    const limits = { min: 0.3, max: 1, top: TOOLBAR };
     const nodes = [...g.nodes.values()];
     const done = nodes.filter((n) => n.status === "done").length;
     const active = nodes.filter((n) => n.status === "active" || n.status === "current");
     const asking = this.asking?.n === b.n ? this.asking : null;
-    const zoom = (to) => (_e, cx) => {
-      st.scale = to;
-      cx.notify();
-    };
     const facts = [`updated ${ago(b.updated ?? this.view()?.at)}`, `${done} of ${nodes.length} done`, active.length ? `now: ${active.map((n) => n.title).join(", ")}` : null].filter(Boolean);
-    const controls = h_flex().flex_none().gap(2).items_center().p(2).rounded(RADIUS.md).border_1().border_color(k.border)
-        .child(Button(`show-bp-fit-${b.n}`, { label: "Fit", size: "sm", variant: st.scale == null ? "secondary" : "ghost", tooltip: "Fit to the pane (0)", onClick: zoom(null) }))
-        .child(Button(`show-bp-out-${b.n}`, { icon: "minus", size: "icon-sm", variant: "ghost", tooltip: "Smaller (−)", onClick: zoom(Math.max(0.3, scale / 1.2)) }))
-        .child(div().w(42).flex_none().text_center().font_family("JetBrains Mono").text_size(TEXT.xs).text_color(k.mutedFg).child(`${Math.round(scale * 100)}%`))
-        .child(Button(`show-bp-in-${b.n}`, { icon: "plus", size: "icon-sm", variant: "ghost", tooltip: "Larger (+)", onClick: zoom(Math.min(2, scale * 1.2)) }));
-    // A narrow pane gives the title the whole row: the zoom goes to the foot.
     const head = h_flex().gap(8).items_center().min_h(32)
       .child(h_flex().size(24).flex_none().rounded(RADIUS.md).items_center().justify_center().bg(alpha(k.ring, 0.14)).child(Icon("map", { size: 14, color: k.ring })))
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().text_size(TEXT.base).font_semibold().child(g.title ?? b.title ?? this.view()?.title ?? "Blueprint"))
-        .child(div().truncate().text_size(TEXT.xs).text_color(k.mutedFg).child(facts.join(" · "))))
-      .when(!narrow, (e) => e.child(controls));
+        .child(div().truncate().text_size(TEXT.xs).text_color(k.mutedFg).child(facts.join(" · "))));
     const swatch = (mark, label) => h_flex().gap(6).items_center().flex_none().child(mark).child(label);
     const legend = h_flex().gap(14).items_center().flex_wrap().text_size(TEXT.xs).text_color(k.mutedFg)
       .child(swatch(div().size(12).rounded_full().bg(k.done).flex().items_center().justify_center().text_size(8).font_semibold().text_color(k.background).child("✓"), "Done"))
@@ -1034,7 +1031,7 @@ export default class Show {
       .child(swatch(div().w(14).h(9).rounded(3).border_1().border_color(k.input).bg(k.card), "To do"))
       .child(div().flex_1())
       .child(h_flex().gap(6).items_center().child(Progress(done / nodes.length, { color: k.done, w: narrow ? 64 : 110 })).child(`${Math.round((100 * done) / nodes.length)}%`));
-    const drawn = Graph(`show-bp-${b.n}`, L, {
+    const drawn = (scale) => Graph(`show-bp-${b.n}`, L, {
       scale,
       hovered: asking?.id ?? st.hovered ?? null,
       onHover: (id, cx) => {
@@ -1043,26 +1040,20 @@ export default class Show {
           cx.notify();
         }
       },
-      onClick: (node, cx) => this.askAbout(b, node, cx),
+      // A press that panned the canvas is not a click on the box it ended on.
+      onClick: (node, cx) => !vp.panned && this.askAbout(b, node, cx),
     });
-    const W = size.w * scale, H = size.h * scale;
     const composer = asking ? this.askCard(k, asking, narrow) : null;
-    // Zoomed in, a taller plan scrolls inside the canvas.
-    const height = Math.min(tallest, Math.max(140, H + 24));
-    const canvas = div().id(`show-bp-canvas-${b.n}`).relative().w_full().h(height).rounded(RADIUS.md).border_1().border_color(k.border).bg(alpha(k.muted, 0.3)).overflow_hidden()
-      .child(dots(k, height))
-      .child(div().id(`show-bp-scroll-${b.n}`).absolute().inset_0().overflow_scrollbar()
-        .child(div().w(Math.max(W + 24, room)).h(Math.max(H + 24, height)).flex().items_center().justify_center().child(drawn)));
+    const height = viewportHeight(size, room, tallest, limits);
+    const canvas = ZoomPan(`show-bp-canvas-${b.n}`, vp, { content: size, width: room, height, draw: drawn, limits, backdrop: dots(k, height) });
     const hint = composer ? null : narrow ? "Click a box to ask for a change" : "Click a box to ask the session for a change there";
     return v_flex().gap(10).w_full()
       .child(head)
       .child(legend)
       .child(canvas)
       .when(Boolean(composer), (e) => e.child(composer))
-      .when(Boolean(hint) || narrow, (e) => e.child(h_flex().gap(6).items_center().text_size(TEXT.xs).text_color(k.dim)
-        .when(Boolean(hint), (e) => e.child(Icon("hand", { size: 12, color: k.dim })).child(div().flex_1().min_w(0).truncate().child(hint ?? "")))
-        .when(!hint, (e) => e.child(div().flex_1()))
-        .when(narrow, (e) => e.child(controls))));
+      .when(Boolean(hint), (e) => e.child(h_flex().gap(6).items_center().text_size(TEXT.xs).text_color(k.dim)
+        .child(Icon("hand", { size: 12, color: k.dim })).child(div().flex_1().min_w(0).truncate().child(hint ?? ""))));
   }
 
   /** The change request composer, under the canvas so the box it is about stays in view. */

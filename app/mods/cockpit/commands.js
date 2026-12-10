@@ -17,6 +17,7 @@ import { keyed, take } from "./person.js";
 import { openMenu } from "./ui.js";
 import { undoToast } from "./agentsui.js";
 import { projectPanels } from "./projects.js";
+import { isFull } from "./panel-full.js";
 import { MOD } from "./mod.js";
 
 /** The view that runs the window's commands in each layout: always shown there, and only once. */
@@ -293,7 +294,7 @@ function fullWidths() {
 
 /** Whether the shown layout's side panel fills the work area: open, with the agent's view beside it hidden. */
 export function panelFull(tree) {
-  return panelOpen(tree) && Boolean(nodeOf("view", tree)?.hidden);
+  return isFull(nodeOf("panel", tree), nodeOf("view", tree));
 }
 
 /** Gives the agent's view back and the panel its width from before. */

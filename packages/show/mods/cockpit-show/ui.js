@@ -6,11 +6,12 @@
 
 import { div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { h_flex, v_flex, Input, TextView, HoverCard as BaseHoverCard } from "gpui-base";
-import { theme, settings, openOverlay, shared, setShared, knownAgents, notify as notice } from "herdr";
+import { theme, settings, openOverlay, shared, setShared, knownAgents, notify as notice, run, layout } from "herdr";
 import * as hub from "./hub.js";
 import * as fresh from "./fresh.js";
 import { keyedItems } from "./person.js";
-import { layoutName } from "./screens.js";
+import { layoutName, nodeOf } from "./screens.js";
+import { PANEL_FULL_COMMAND, fullLook, isFull } from "./panel-full.js";
 import { MOD } from "./mod.js";
 
 /** When this desk first drew each list of sources, to word ages by the hub's clock. */
@@ -554,6 +555,18 @@ export function ActionBar(actions, { id = "actions" } = {}) {
 }
 
 /** An app's header: icon tile, title and description, actions on the right. */
+/**
+ * The side panel's full-width toggle for a panel view's header, as a list to pass to `children`: one button running
+ * ⌃⌘0's command, or nothing where the layout has no side panel (a package's own copy).
+ */
+export function PanelFull(id) {
+  const tree = layout();
+  const panel = nodeOf("panel", tree);
+  if (!panel) return [];
+  const look = fullLook(isFull(panel, nodeOf("view", tree)));
+  return [Button(id, { icon: look.icon, variant: "ghost", size: "icon-sm", tooltip: look.tooltip, onClick: () => run(PANEL_FULL_COMMAND, {}) })];
+}
+
 export function PageHeader({ icon, title, description, aside, actions = [], sources, view, narrow = false } = {}) {
   const k = tokens();
   const chips = sources?.length ? SourceChips(sources, { view, narrow }) : null;

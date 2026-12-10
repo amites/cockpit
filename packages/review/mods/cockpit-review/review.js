@@ -12,7 +12,7 @@ import * as hub from "./hub.js";
 import { take } from "./person.js";
 import { sharing } from "./feed.js";
 import { openCode } from "./code.js";
-import { tokens, alpha, TEXT, RADIUS, Icon, Badge, Button, Kbd, Tabs, Empty, Toaster, Spinner, Overline, openMenu } from "./ui.js";
+import { tokens, alpha, TEXT, RADIUS, Icon, Badge, Button, Kbd, Tabs, Empty, Toaster, Spinner, Overline, openMenu, PanelFull } from "./ui.js";
 import { Pills } from "./pills.js";
 import { where } from "./projects.js";
 import { DiffView } from "./diff.js";
@@ -650,7 +650,8 @@ export default class Review {
         .when(this.diff.viewed.size > 0, (e) => e.child(div().text_color(k.success).child(`${this.diff.viewed.size}/${m.files.length} viewed`)))
         .child(div().text_color(k.success).child(`+${m.added}`)).child(div().text_color(k.destructive).child(`−${m.removed}`))))
       .when(Boolean(this.loading), (e) => e.child(Spinner({ size: 12, color: k.mutedFg })))
-      .child(Button("review-refresh", { icon: "refresh-cw", size: "icon-sm", variant: "ghost", tooltip: "Read again (r)", onClick: (_e, cx) => { this.next = 0; this.load(cx); } }));
+      .child(Button("review-refresh", { icon: "refresh-cw", size: "icon-sm", variant: "ghost", tooltip: "Read again (r)", onClick: (_e, cx) => { this.next = 0; this.load(cx); } }))
+      .children(PanelFull("review-full"));
     const repos = this.fixed ? [] : this.repos();
     const current = repos.find((r) => r.path === this.reviewed() || r.path === this.repo)?.path ?? this.repo;
     const pills = repos.length > 1

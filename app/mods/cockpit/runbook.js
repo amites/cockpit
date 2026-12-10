@@ -11,7 +11,7 @@ import { take, holds, MOVE_FIRST } from "./person.js";
 import { sharing } from "./feed.js";
 import {
   tokens, TEXT, RADIUS, Icon, Badge, Button, Kbd, ListRow, PageHeader, SearchField, TextField, KeyHints, Empty,
-  Skeleton, Command, Toaster, Flashes, Scroller, Hover, Progress, Ring, Section, SidePanel, AlertDialog, Spinner, openMenu, alpha, HubDownBody,
+  Skeleton, Command, Toaster, Flashes, Scroller, Hover, Progress, Ring, Section, SidePanel, AlertDialog, Spinner, openMenu, alpha, HubDownBody, PanelFull,
 } from "./ui.js";
 
 // The agents view, followed once per window whichever copies ask (feed.js).
@@ -1326,7 +1326,8 @@ export default class Runbook {
               .child(div().truncate().text_size(TEXT.base).font_semibold().child(book.title)),
           )
           .child(Button("panel-refresh", { icon: "refresh", variant: "ghost", size: "icon-sm", tooltip: "Refresh  R", onClick: (_e, cx) => this.bookAct(cx, book.acts.find((a) => a.id === "refresh"), book) }))
-          .child(Button("panel-open", { icon: "external", variant: "ghost", size: "icon-sm", tooltip: "Open in Runbooks", onClick: () => hub.go({ app: "runbook", key: this.sel ?? book.slug }).catch(() => {}) })),
+          .child(Button("panel-open", { icon: "external", variant: "ghost", size: "icon-sm", tooltip: "Open in Runbooks", onClick: () => hub.go({ app: "runbook", key: this.sel ?? book.slug }).catch(() => {}) }))
+          .children(PanelFull("runbook-full")),
       )
       .child(v_flex().flex_1().min_h(0).px(4).child(this.scroller.view(`${this.scope}-list`, this.rows(k), keys.indexOf(this.sel), { padding: 6 })))
       .child(this.actionBar(k, cx));

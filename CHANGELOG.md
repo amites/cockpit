@@ -5,6 +5,11 @@ Each version is tagged `v<version>` and has a GitHub release with these notes, b
 plugin, share the version with the apps (`herdr/tui/Cargo.toml`), whose binaries the release builds; the section for it
 must be here first.
 
+## Unreleased
+
+- New: every diagram in Documents (flowcharts, Mermaid, sequence charts, the blueprint) zooms and pans like a map: drag to pan, ⌘ and the wheel or a pinch to zoom about the pointer, and a corner toolbar with −, +, the zoom and Fit; `+`, `-` and `0` work on the diagram in focus
+- New: each side panel view's header has a button to fill the window with the panel and to bring it back to its size, the same toggle as ⌃⌘0 and the activity bar's
+
 ## 1.10.0 (2026-12-01)
 
 - New: five of cockpit's views are mods of their own for the Herdr gallery, to put in a layout of your own: links, browser, show, review and hub (inbox, monitor, runbook, routines, todo, mail, meetings) (#142)
