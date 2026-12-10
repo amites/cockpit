@@ -12,11 +12,8 @@ import { findNode, PANELS, PANEL_CHILD, closePanel, panelFull, togglePanelFull }
 import { panelChild } from "./commands.js";
 import { BROWSER, browserIn } from "./browser.js";
 import { WEB } from "./web.js";
-<<<<<<< HEAD
 import { extraPanels, extraItems, readExtras, withoutGone } from "./extras.js";
-=======
 import { fullLook } from "./panel-full.js";
->>>>>>> feat/diagram-zoom-pan
 
 const ITEMS = [
   { name: "show", icon: "layers", label: "Documents", key: "⌃⌘1" },
