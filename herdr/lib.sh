@@ -43,10 +43,16 @@ SETTINGS="$HOME/.cache/cockpit/config.json"
 [ -f "$SETTINGS" ] || SETTINGS=$CONFIG
 REPOS=$(jq -r '.reposDir // empty' "$SETTINGS" 2>/dev/null | sed "s|^~|$HOME|")
 [ -d "$REPOS" ] || REPOS=$HOME
-# The pinned spaces, one per line as name, icon and cwd split by \037: each is "name" (a built-in, or a space in
-# reposDir) or { name, cwd, icon, key }.
+# The pinned spaces, one per line as name, icon, cwd, app and group split by \037: each is "name" (a built-in, or a
+# space in reposDir) or { name, cwd, icon, key, app, group }, where app runs a project group's inbox or to-do in the
+# space (app "inbox" or "todo", group a group's id; anything else is left out).
 SPACE_ROWS=$(jq -r '(.spaces // ["inbox", "terminal", "actions", "to-do", "runbook", "meetings"])[]
-  | if type == "object" then . else {name: .} end | [.name, .icon // "", .cwd // ""] | join("\u001f")' "$SETTINGS" 2>/dev/null) ||
+  | if type == "object" then . else {name: .} end
+  | (if (.group | type) == "string" and (.group | test("^[A-Za-z0-9_-]+$")) then .group else "" end) as $group
+  | (if $group != "" and (.app == "inbox" or .app == "todo")
+      and (.name | IN("inbox", "terminal", "actions", "to-do", "todo", "runbook", "meetings", "monitor", "routines", "review", "mail") | not)
+     then .app else "" end) as $app
+  | [.name, .icon // "", .cwd // "", $app, $group] | join("\u001f")' "$SETTINGS" 2>/dev/null) ||
   SPACE_ROWS=$(printf 'inbox\nterminal\nactions\nto-do\nrunbook\nmeetings')
 SPACES=$(printf '%s\n' "$SPACE_ROWS" | cut -d "$(printf '\037')" -f1)
 

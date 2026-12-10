@@ -3,15 +3,28 @@
 
 pub mod app;
 pub mod doc;
+pub mod group;
 pub mod gui;
 mod keys;
 pub mod links;
 pub mod pinned;
 mod view;
 
-/// `cockpit todo`: the to-do list in the terminal until it quits.
+/// `cockpit todo`: the to-do list in the terminal until it quits; in a project group's space (`COCKPIT_GROUP`), that
+/// group's tasks instead of todo.md.
 pub fn run() -> std::io::Result<()> {
-    cockpit_core::term::run(&mut app::App::start())
+    match group_id() {
+        Some(id) => cockpit_core::term::run(&mut group::GroupApp::start(&id)),
+        None => cockpit_core::term::run(&mut app::App::start()),
+    }
+}
+
+/// The project group this to-do shows, from `COCKPIT_GROUP` (a group id: letters, digits, `-` and `_`).
+pub fn group_id() -> Option<String> {
+    std::env::var("COCKPIT_GROUP")
+        .ok()
+        .map(|g| g.trim().to_string())
+        .filter(|g| !g.is_empty() && g.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
 }
 
 use std::time::Duration;

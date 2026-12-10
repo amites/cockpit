@@ -126,6 +126,11 @@ fn action(app: &str, name: &str) -> Option<Action> {
         ("meetings", "open_url") => meetings::open_url,
         ("meetings", "join") => meetings::join,
         ("todo", "open_link") => todo::open_link,
+        ("todo", "task_complete") => todo::task_complete,
+        ("todo", "task_reopen") => todo::task_reopen,
+        ("todo", "task_add") => todo::task_add,
+        ("todo", "task_update") => todo::task_update,
+        ("todo", "task_move") => todo::task_move,
         ("monitor", "investigate") => monitor::investigate,
         ("monitor", "fix") => monitor::fix,
         ("monitor", "bug") => monitor::bug,
@@ -211,7 +216,12 @@ fn resolve(arg: Value) -> Value {
 /// The actions only a person takes: each starts or resumes an agent, hands it words, merges, deploys or rolls back,
 /// runs a command, writes to a tracker or a mailbox, changes a routine, removes or closes something, or brings a space
 /// to the front.
-const BY_A_PERSON: [(&str, &str); 58] = [
+const BY_A_PERSON: [(&str, &str); 63] = [
+    ("todo", "task_complete"),
+    ("todo", "task_reopen"),
+    ("todo", "task_add"),
+    ("todo", "task_update"),
+    ("todo", "task_move"),
     ("inbox", "review"),
     ("inbox", "fix_ci"),
     ("inbox", "address_review"),
