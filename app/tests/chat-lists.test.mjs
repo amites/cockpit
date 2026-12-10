@@ -78,3 +78,11 @@ test("pasted text and other edits are never rewritten", () => {
   assert.equal(nestEdit("1. a\n2. b", "1. a\n2. bx", 10), null);
   assert.equal(nestEdit("1. a\n2. b", "1. a\n2. b", 9), null);
 });
+
+test("pasted CRLF lines still read as list items", () => {
+  const text = "1. a\r\n";
+  assert.deepEqual(apply(text, shiftEnter(text, text.length)), { text: "1. a\r\n2. ", cursor: 9 });
+  const empty = "1. a\r\n2. \r\n";
+  assert.deepEqual(apply(empty, shiftEnter(empty, empty.length)), { text: "1. a\r\n", cursor: 6 });
+  assert.deepEqual(type("1. a\r\n2. b", 6, "  "), { text: "1. a\r\n  1. b", cursor: 8 });
+});

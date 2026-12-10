@@ -4,15 +4,18 @@ import { continueList } from "./editing.js";
 /** The spaces one list level is indented by, and the most a single edit may type to nest or lift an item. */
 export const LIST_INDENT = 2;
 const NEWLINE = "\n";
+const CR = "\r";
 const SPACES = /^ {1,2}$/;
 /** A list line: its indent, marker, the number and delimiter of a numbered one, the spaces after the marker, the rest. */
 const ITEM = /^( *)([-*+]|(\d+)([.)]))( +)(.*)$/;
 
-/** The line holding offset `at` of `text`: its start and end. */
+/** The line holding offset `at` of `text`: its start and end, a pasted line's `\r` left outside it. */
 function span(text, at) {
   const start = at === 0 ? 0 : text.lastIndexOf(NEWLINE, at - 1) + 1;
-  const end = text.indexOf(NEWLINE, at);
-  return { start, end: end < 0 ? text.length : end };
+  let end = text.indexOf(NEWLINE, at);
+  if (end < 0) end = text.length;
+  if (end > start && text[end - 1] === CR) end--;
+  return { start, end };
 }
 
 /** The list line right above the line starting at `start`, parsed, or null. */
@@ -30,7 +33,7 @@ function itemAbove(text, start) {
 export function shiftEnter(text, cursor) {
   if (cursor < 1 || text[cursor - 1] !== NEWLINE) return null;
   const prev = span(text, cursor - 2 < 0 ? 0 : cursor - 2);
-  const next = continueList(text.slice(prev.start, cursor - 1));
+  const next = continueList(text.slice(prev.start, prev.end));
   if (!next) return null;
   if (next.end) return { from: prev.start, to: cursor, insert: "", cursor: prev.start };
   return { from: cursor, to: cursor, insert: next.next, cursor: cursor + next.next.length };
