@@ -7,7 +7,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { run, layout, shared, setShared, panes, focused } from "herdr";
 import { tokens, RADIUS, Icon, CornerCount } from "./ui.js";
-import { findNode, PANELS, closePanel } from "./status.js";
+import { findNode, PANELS, PANEL_CHILD, closePanel } from "./status.js";
 import { panelChild } from "./commands.js";
 import { BROWSER, browserIn } from "./browser.js";
 import { WEB } from "./web.js";
@@ -65,7 +65,8 @@ export default class Activity {
         .text_color(on ? k.foreground : k.mutedFg)
         .hover((s) => s.text_color(k.foreground))
         .tooltip(item.key ? `${item.label}  ${item.key}` : item.label)
-        .on_click(() => run("layout.select", { stack: "panel-body", child }))
+        // The flag says it at once, so a chat subject leaving before the layout catches up keeps this child.
+        .on_click(() => (setShared(PANEL_CHILD, child), run("layout.select", { stack: "panel-body", child })))
         .when(on, (e) => e.child(div().absolute().left(0).top(10).bottom(10).w(2).rounded(1).bg(k.ring)))
         .child(h_flex().size(30).items_center().justify_center().rounded(RADIUS.md).when(on, (e) => e.bg(k.selected)).child(Icon(item.icon, { size: 17 })))
         .when(Boolean(badge?.count), (e) => e.child(CornerCount(badge.count, { tone, top: 4, right: 4 })));
