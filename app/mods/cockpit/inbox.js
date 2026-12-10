@@ -21,7 +21,8 @@ import {
 // The agents view, followed once per window whichever copies ask (feed.js).
 const following = sharing(hub.subscribe);
 
-/** The inbox by kind of thing rather than the TUI's tree: alerts, reviews, your PRs, tickets, then what is left. */
+/** The inbox by kind of thing rather than the TUI's tree: alerts, reviews, your PRs, tickets, what is left, then the
+ * archived PRs still open. */
 function bySort(model) {
   if (!model?.sections) return model;
   const flat = [];
@@ -43,15 +44,19 @@ function bySort(model) {
   if (prs.length) out.push(section("prs", "Your PRs", "git-pull-request", prs));
   if (tickets.length) out.push(section("tickets", "Tickets", "ticket", tickets));
   if (trees.length) out.push(section("cleanup", "To clean up", "folder-git", trees));
+  const archived = keep("archived");
+  if (archived) out.push(archived);
   return { ...model, sections: out };
 }
 
 const H = { heading: 52, pr: 34, ticket: 34, group: 30, line: 26, text: 32 };
-const KIND_NAME = { pr: ["PR", "PRs"], review: ["review request", "review requests"], ticket: ["ticket", "tickets"], alert: ["alert", "alerts"], brief: ["brief line", "brief lines"], muted: ["muted repo", "muted repos"], worktree: ["worktree", "worktrees"] };
+const KIND_NAME = { pr: ["PR", "PRs"], review: ["review request", "review requests"], ticket: ["ticket", "tickets"], alert: ["alert", "alerts"], brief: ["brief line", "brief lines"], muted: ["muted repo", "muted repos"], worktree: ["worktree", "worktrees"], archived: ["archived PR", "archived PRs"] };
 const FRESH_MS = 120_000;
 /** The irreversible removal's label: the one action a kept worktree stays out of. */
 const REMOVE = "remove worktree";
 
+/** A row that is a pull request: one of mine, a review request, or one archived. */
+const isPrLike = (row) => row.kind === "pr" || row.kind === "review" || row.kind === "archived";
 const words = (q) => q.toLowerCase().split(/\s+/).filter(Boolean);
 const spansText = (spans) => (spans ?? []).map((s) => s.text ?? "").join(" ");
 
@@ -68,7 +73,7 @@ function kindCount(kind, n) {
 /** What a row's state reads as, to tell when it changed: CI, review, draft for a PR; status for a ticket. */
 function signature(row) {
   const it = row.item ?? {};
-  if (row.kind === "pr" || row.kind === "review") return `${it.ci}|${it.review}|${it.isDraft}|${it.updatedAt}`;
+  if (isPrLike(row)) return `${it.ci}|${it.review}|${it.isDraft}|${it.updatedAt}`;
   if (row.kind === "ticket") return row.cells?.ref ?? "";
   if (row.kind === "alert" || row.kind === "worktree") return spansText(row.text);
   return null;
@@ -1005,13 +1010,13 @@ export default class Inbox {
         this.menu(row);
         cx.notify();
       });
-    if (row.kind === "pr" || row.kind === "review") return HoverCard(`card-${row.path}`, el, this.prCard(row, k, cx), { width: 360, openDelay: 650 });
+    if (isPrLike(row)) return HoverCard(`card-${row.path}`, el, this.prCard(row, k, cx), { width: 360, openDelay: 650 });
     return el;
   }
 
   height({ row, depth }) {
     if (depth === 0) return H.heading;
-    if (row.kind === "pr" || row.kind === "review") return H.pr;
+    if (isPrLike(row)) return H.pr;
     if (row.kind === "ticket") return H.ticket;
     if (row.kind === "plain") return row.children?.length ? H.group : H.line;
     return H.text;
@@ -1034,7 +1039,7 @@ export default class Inbox {
         )
         .when(row.key !== "today", (e) => e.child(CountPill(count, { on: count > 0 })));
     }
-    if (row.cells && (row.kind === "pr" || row.kind === "review")) return this.prBody(row, k);
+    if (row.cells && isPrLike(row)) return this.prBody(row, k);
     if (row.cells && row.kind === "ticket") return this.ticketBody(row, k);
     if (row.kind === "plain") return this.spans(row.text, k, { size: TEXT.sm, grow: true });
     return this.spans(row.text, k, { grow: true });
@@ -1123,7 +1128,7 @@ export default class Inbox {
       if (!row) return null;
       title = row.cells ? `${row.cells.ref.split(/\s+/)[0]}  ${row.cells.title}` : row.title ?? row.name;
       description = row.section || null;
-      if (row.kind === "pr" || row.kind === "review") children = this.prPanel(row, k, cx);
+      if (isPrLike(row)) children = this.prPanel(row, k, cx);
       else if (row.kind === "ticket") children = this.ticketPanel(row, k, cx);
       else if (row.kind === "plain" && row.children?.length) children = [this.childList(row, k)];
       else children = [this.infoBlock(row, k)];

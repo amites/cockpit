@@ -76,6 +76,7 @@ pub enum Kind {
     Alert,
     Brief,
     Muted,
+    Archived,
     Worktree,
 }
 
@@ -89,6 +90,7 @@ impl Kind {
             Kind::Alert => ("alert", "alerts"),
             Kind::Brief => ("brief line", "brief lines"),
             Kind::Muted => ("muted repo", "muted repos"),
+            Kind::Archived => ("archived PR", "archived PRs"),
             Kind::Worktree => ("worktree", "worktrees"),
             Kind::Plain => ("row", "rows"),
         };

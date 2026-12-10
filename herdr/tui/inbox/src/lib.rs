@@ -2,6 +2,7 @@
 //! status changes shown as they land.
 
 pub mod app;
+pub mod archive;
 mod changes;
 mod details;
 pub mod facts;

@@ -1335,8 +1335,12 @@ Herdr app. In the app it writes no herdr tokens: what the TUI's sidebar rows sho
 ## View `inbox` (the inbox tree, both halves)
 
 Built by `cockpit_inbox::gui` from the same rows the TUI inbox draws (`model::model`), pushed again when the `inbox`,
-`ci` or `brief` documents change, a request's outcome lands, `muted.json` or the costs change, or after its own action.
-Subscribe with `{name: "inbox", args: {group: "feature" | "status"}}` (feature by default).
+`ci` or `brief` documents change, a request's outcome lands, `muted.json`, `archived.json` or the costs change, or after
+its own action. Subscribe with `{name: "inbox", args: {group: "feature" | "status"}}` (feature by default).
+An archived PR (`a` on a review request or one of my PRs: `set_archived [url, true]`, its URL kept in the config folder's
+`archived.json`) leaves every section and count, and waits in the folded `archived` section (rows of kind `archived`,
+`a` brings one back) while the code host still lists it as open; once it closes it is listed no more. A project group's
+inbox reads the same file.
 
 ```jsonc
 {
@@ -1378,7 +1382,7 @@ Actions (`hub.request("act", {app: "inbox", action, args, armed})`), positional 
 
 | Action | Args | Does |
 | --- | --- | --- |
-| `review` `rerun` `redeploy` `create_preview` `plan` `continue_ticket` `talk` `mark_done` `extend` `stop_preview` `close_space` `set_muted` `dismiss_brief` `request_refresh` `open_url` `details` | as the rows' `acts` give them | The TUI inbox's actions |
+| `review` `rerun` `redeploy` `create_preview` `plan` `continue_ticket` `talk` `mark_done` `extend` `stop_preview` `close_space` `set_muted` `set_archived` `dismiss_brief` `request_refresh` `open_url` `details` | as the rows' `acts` give them | The TUI inbox's actions |
 | `fix_ci` | `[pr, ci run, "here" \| "new"]` (or `[pr url]`) | What to do first, then, fenced and labelled as data, the PR, its branch, the failing job, checks and tests (`failed_tests`) and the end of the failing jobs' logs of the PR's head commit (`ci_log`, at most 12 000 characters); a log it could not read is said so, the reason in the data. "here" goes to the agent working on the PR through its queue's `tell`, else to a new one on the branch (a new tab in a space open there); "new" to a new one off main. A second press while the log is fetched is refused |
 | `address_review` | `[pr]` | The PR's unresolved threads and its reviews' own words (`review_threads`), quoted as data, one JSON line per comment saying who wrote it and whether they collaborate on the repo, people's threads first and bots' comments left out unless `github.reviewBots` is true (a person's reply in a bot's thread stays). It goes to the agent working on the PR (the agents view's row on its URL, else on its branch, in its repo by owner and name) through its queue's `tell`; with none there, the first press asks and the second (or `address-<url>` armed) starts one on the branch. The TUI and Cockpit show it as `address review` (`F`), never the main action |
 | `merge` | `[pr, method?]` (`squash` / `merge` / `rebase`) | `gh pr merge` pinned to the head commit, the merge written to the inbox's `merged` (with `headSha`) for its worktree's cleanup; adds to the merge queue where the base has one |

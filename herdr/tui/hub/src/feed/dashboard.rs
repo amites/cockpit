@@ -11,16 +11,17 @@ use crate::value::list;
 const OLD_REVIEW_DAYS: i64 = 60;
 
 /// The inbox space's tokens: name and text, none to clear it; the mail count lives on the mail space's row.
-pub fn tokens(inbox: &Value, muted: &[String], now_secs: i64) -> Vec<(&'static str, Option<String>)> {
+pub fn tokens(inbox: &Value, muted: &[String], archived: &[String], now_secs: i64) -> Vec<(&'static str, Option<String>)> {
+    let kept = |pr: &&Value| !archived.iter().any(|a| pr["url"] == a.as_str());
     let fresh = |pr: &&Value| {
         pr["updatedAt"]
             .as_str()
             .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
             .is_none_or(|t| (now_secs - t.timestamp()) / 86_400 <= OLD_REVIEW_DAYS)
     };
-    let direct = list(&inbox["direct"]).iter().filter(fresh).count();
-    let team = list(&inbox["team"]).iter().filter(|pr| !muted.iter().any(|m| pr["repo"] == m.as_str())).filter(fresh).count();
-    let failing = list(&inbox["mine"]).iter().filter(|pr| pr["ci"] == "FAILURE").count();
+    let direct = list(&inbox["direct"]).iter().filter(kept).filter(fresh).count();
+    let team = list(&inbox["team"]).iter().filter(|pr| !muted.iter().any(|m| pr["repo"] == m.as_str())).filter(kept).filter(fresh).count();
+    let failing = list(&inbox["mine"]).iter().filter(kept).filter(|pr| pr["ci"] == "FAILURE").count();
     let tickets = list(&inbox["tickets"]);
     let deploying = |t: &Value| t["status"].as_str().is_some_and(|s| s.to_lowercase().contains("deploy"));
     let working = tickets.iter().filter(|t| t["statusType"] == "started" && !deploying(t)).count();
@@ -44,9 +45,10 @@ pub fn report(config: &Config) {
     let muted: Vec<String> = cockpit_core::files::load(&cockpit_core::files::config_dir().join("muted.json"))
         .map(|m| list(&m).iter().filter_map(Value::as_str).map(str::to_string).collect())
         .unwrap_or_default();
+    let archived = cockpit_core::archived::load();
     let now = chrono::Utc::now().timestamp();
     let spaces = crate::herdr::spaces();
-    send(&spaces, "inbox", &tokens(&store.get("inbox"), &muted, now), &INBOX);
+    send(&spaces, "inbox", &tokens(&store.get("inbox"), &muted, &archived, now), &INBOX);
     send(&spaces, "mail", &[("mail", cockpit_connectors::mail::row_text(&store.get("mail")))], &MAIL);
 }
 
@@ -84,11 +86,26 @@ mod tests {
         let inbox = json!({"direct": [{"updatedAt": "2026-11-01T00:00:00Z"}], "team": [{"repo": "noisy"}, {"repo": "api"}],
             "mine": [{"ci": "FAILURE"}], "tickets": [{"statusType": "started", "status": "In Progress"}, {"statusType": "started", "status": "To Deploy"}]});
         let now = chrono::DateTime::parse_from_rfc3339("2026-11-04T00:00:00Z").unwrap().timestamp();
-        let tokens = tokens(&inbox, &["noisy".into()], now);
+        let tokens = tokens(&inbox, &["noisy".into()], &[], now);
         let get = |name: &str| tokens.iter().find(|(n, _)| *n == name).and_then(|(_, v)| v.clone());
         assert_eq!(get("review").unwrap(), "\u{f441}  1 you · 1 team");
         assert_eq!((get("ci_fail").unwrap(), get("ci_ok")), ("\u{f52f}  1 failing".to_string(), None));
         assert_eq!(get("tickets").unwrap(), "\u{f41b}  1 active · 2");
         assert_eq!(get("mail"), None, "cleared: the mail space's row has it");
+    }
+
+    #[test]
+    fn archived_prs_leave_the_counts() {
+        let inbox = json!({"direct": [{"url": "https://github.com/acme/api/pull/1"}, {"url": "https://github.com/acme/api/pull/2"}],
+            "team": [{"repo": "web", "url": "https://github.com/acme/web/pull/3"}], "mine": [{"ci": "FAILURE", "url": "https://github.com/acme/docs/pull/4"}]});
+        let archived = [
+            "https://github.com/acme/api/pull/2".to_string(),
+            "https://github.com/acme/web/pull/3".to_string(),
+            "https://github.com/acme/docs/pull/4".to_string(),
+        ];
+        let tokens = tokens(&inbox, &[], &archived, 0);
+        let get = |name: &str| tokens.iter().find(|(n, _)| *n == name).and_then(|(_, v)| v.clone());
+        assert_eq!(get("review").unwrap(), "\u{f441}  1 you · 0 team");
+        assert_eq!(get("ci_fail"), None, "an archived PR's failing CI is not counted");
     }
 }

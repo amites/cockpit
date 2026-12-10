@@ -1,0 +1,13 @@
+{
+  "calls": [],
+  "error": null,
+  "files": {
+    "home/.config/cockpit/archived.json": [
+      "https://github.com/acme/api/pull/2198",
+      "https://github.com/acme/web/pull/88"
+    ]
+  },
+  "note": "archived: it waits under Archived while it is open",
+  "pending": {},
+  "refreshing": []
+}
