@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { linkify, linkOf, imagesIn, pathOf, fileAndLine, expand, resolveIn, candidates } from "../mods/cockpit/textlinks.js";
+import { linkify, pickRemote, remoteOf, repoOfReview, linkOf, imagesIn, pathOf, fileAndLine, expand, resolveIn, candidates } from "../mods/cockpit/textlinks.js";
 
 test("bare paths and URLs become links, their sentence's punctuation left outside", () => {
   assert.equal(
@@ -125,4 +125,73 @@ test("a clicked file is looked for in the folders above the agent's, never above
 test("no parent folders are tried without a home, or for a path that climbs with ..", () => {
   assert.deepEqual(candidates("/h/a/b/x.md", "/h/a/b", ""), ["/h/a/b/x.md"]);
   assert.deepEqual(candidates("/h/a/b/../../x.md", "/h/a/b", "/h"), ["/h/a/b/../../x.md"]);
+});
+
+const GH = { host: "github.com", path: "acme/api" };
+const GL = { host: "gitlab.acme.example", path: "eng/platform/api" };
+
+test("a PR or issue number links to GitHub's issues page, which redirects a PR", () => {
+  assert.equal(linkify("See PR #7 and (#12).", { refs: GH }), "See PR [#7](https://github.com/acme/api/issues/7) and ([#12](https://github.com/acme/api/issues/12)).");
+  assert.equal(linkify("#12 is merged", { refs: GH }), "[#12](https://github.com/acme/api/issues/12) is merged");
+  assert.equal(linkify("MR !34 is not GitHub's", { refs: GH }), "MR !34 is not GitHub's");
+});
+
+test("GitLab keeps its subgroups, with !N a merge request and #N an issue", () => {
+  assert.equal(linkify("MR !34, #5.", { refs: GL }), "MR [!34](https://gitlab.acme.example/eng/platform/api/-/merge_requests/34), [#5](https://gitlab.acme.example/eng/platform/api/-/issues/5).");
+});
+
+test("a qualified reference names its own repository, on the current host", () => {
+  assert.equal(linkify("see acme/web#9", { refs: null }), "see [acme/web#9](https://github.com/acme/web/issues/9)");
+  assert.equal(linkify("see acme/web#9", { refs: GL }), "see [acme/web#9](https://gitlab.acme.example/acme/web/-/issues/9)");
+  assert.equal(linkify("see eng/ops/infra!5", { refs: GL }), "see [eng/ops/infra!5](https://gitlab.acme.example/eng/ops/infra/-/merge_requests/5)");
+  assert.equal(linkify("see eng/ops/infra!5", { refs: null }), "see eng/ops/infra!5");
+  assert.equal(linkify("see acme/web!9", { refs: GH }), "see acme/web!9");
+});
+
+test("code, links, headings, hex colors and a sentence's own ! stay as they are", () => {
+  const plain = [
+    "Run `git show #7` now",
+    "[the PR #7](https://acme.example/x)",
+    "# Title",
+    "## 12 things",
+    "color #fff and #1a2b3c",
+    "black is #000000 and #0",
+    "Done! Next!",
+    "issue#7 and a#7 and #7a and #12.5",
+    "#12345678",
+  ];
+  for (const text of plain) assert.equal(linkify(text, { refs: GH }), text);
+  assert.equal(
+    linkify("https://github.com/acme/api/pull/7#issuecomment-1", { refs: GH }),
+    "[https://github.com/acme/api/pull/7#issuecomment-1](https://github.com/acme/api/pull/7#issuecomment-1)",
+  );
+});
+
+test("an unknown repository, or none asked for, leaves a reference as written", () => {
+  assert.equal(linkify("PR #7, MR !3", { refs: null }), "PR #7, MR !3");
+  assert.equal(linkify("PR #7", {}), "PR #7");
+  assert.equal(linkify("PR #7", { refs: { host: "gitlab.acme.example", path: "api" } }), "PR #7");
+});
+
+test("remotes read as host and path, over ssh and https", () => {
+  const want = { host: "gitlab.acme.example", path: "eng/platform/api" };
+  assert.deepEqual(remoteOf("git@gitlab.acme.example:eng/platform/api.git"), want);
+  assert.deepEqual(remoteOf("ssh://git@gitlab.acme.example:2222/eng/platform/api.git"), want);
+  assert.deepEqual(remoteOf("https://user:tok@gitlab.acme.example/eng/platform/api.git"), want);
+  assert.deepEqual(remoteOf("https://github.com/acme/api"), { host: "github.com", path: "acme/api" });
+  assert.equal(remoteOf(""), null);
+  assert.equal(remoteOf("/srv/git/api.git"), null);
+});
+
+test("origin's remote is picked from the listing, else the first", () => {
+  const listing = "up\tgit@github.com:acme/fork.git (fetch)\nup\tgit@github.com:acme/fork.git (push)\norigin\thttps://github.com/acme/api.git (fetch)\norigin\thttps://github.com/acme/api.git (push)\n";
+  assert.equal(pickRemote(listing), "https://github.com/acme/api.git");
+  assert.equal(pickRemote("up\tgit@github.com:acme/fork.git (fetch)"), "git@github.com:acme/fork.git");
+  assert.equal(pickRemote(""), null);
+});
+
+test("a PR or MR page names its repository", () => {
+  assert.deepEqual(repoOfReview("https://github.com/acme/api/pull/7"), GH);
+  assert.deepEqual(repoOfReview("https://gitlab.acme.example/eng/platform/api/-/merge_requests/3"), GL);
+  assert.equal(repoOfReview("https://acme.example/docs"), null);
 });

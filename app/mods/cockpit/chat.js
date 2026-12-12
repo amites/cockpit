@@ -29,6 +29,7 @@ import { modelName, pickChips, modeOf, modeChoices, unaskedModes, asksLess, next
 import { statusMark } from "./chat-top.js";
 import { hint, keyText, panelFollows } from "./commands.js";
 import { pasteImage, thumbnail, IMAGE_LINE } from "./paste.js";
+import { RepoRefs } from "./chat-refs.js";
 import { linkify, imagesIn, pathOf, fileAndLine, expand, candidates } from "./textlinks.js";
 import { openCode } from "./code.js";
 import { TOOK, boxTakesBack, focusHeld } from "./browser.js";
@@ -929,12 +930,14 @@ export default class Chat {
   }
 
   /** Tells the review panel which agent and folder the chat is on, once per change of either. */
-  follows(_cx) {
+  follows(cx) {
     const handle = this.subjectHandle();
     const cwd = this.session()?.cwd || this.value?.session?.cwd || this.value?.agent?.cwd || null;
     // The repositories its agent works in, the latest first: Files, Changes and Review show the one it changed last.
     const repos = this.value?.session?.repos ?? [];
     const said = `${handle} ${cwd} ${repos.map((r) => r.path).join(" ")}`;
+    // The repository a bare #7 in an answer is read against, from its PR, else the repository it changed last, else its folder.
+    this.refs = (this.repoRefs ??= new RepoRefs()).of({ pr: this.row()?.pr, repos, cwd }, () => cx?.notify?.());
     if (!handle || said === this.reviewed || this.front === false) return;
     this.reviewed = said;
     showWhere(cwd ? { cwd, repos } : null);
@@ -2251,7 +2254,7 @@ export default class Chat {
     const parts = segments(row.text).map((s, i) =>
       s.code
         ? this.codeBox(`chat-s${row.slot}-c${i}`, s, k)
-        : TextView.markdown(`chat-s${row.slot}-t${i}`, linkify(s.text, { cwd: this.folder() })).selectable(true).text_size(TEXT.base).on_link_click((url) => this.openLink(url)),
+        : TextView.markdown(`chat-s${row.slot}-t${i}`, linkify(s.text, { cwd: this.folder(), refs: this.refs ?? null })).selectable(true).text_size(TEXT.base).on_link_click((url) => this.openLink(url)),
     );
     // The images it names show as themselves under its words, each opened full size with a click.
     const pics = imagesIn(row.text, home()).filter((p) => this.thumbs.get(p) !== false);

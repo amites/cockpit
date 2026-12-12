@@ -157,6 +157,7 @@ async function subjectFixture({ focusedOn = "t41", answers = {}, views = {} } = 
       agents: () => ["t41", "t42", "t45"].map((address) => ({ address, tab: `tab-${address}` })),
       spaces: () => [],
       run: (...args) => calls.push(args),
+      exec: async () => ({ code: 1, stdout: "" }),
       shared: (key) => shared[key] ?? null,
       setShared: (key, value) => (shared[key] = value),
       notify: () => {},
