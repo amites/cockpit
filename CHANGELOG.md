@@ -17,6 +17,7 @@ must be here first.
 - New: a request's `localPath` is where its review agent starts, with a prompt for hosts other than GitHub
 - Fix: a browser an agent opens no longer takes the window: the focus goes back to where you were, a globe on its session's sidebar row says it is waiting, and the side panel opens on it when you go to that session (`browserTakesFocus` brings back the old behaviour)
 - Fix: a session started from the Start dialog comes up in Cockpit Chat only if you are still where you started it; otherwise its sidebar row is marked
+- Fix: images attached to a chat message show as pictures in the sent message instead of `[Image #1]`, for Claude Code and Codex sessions
 
 ## 1.10.0 (2026-12-01)
 

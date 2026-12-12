@@ -2,7 +2,8 @@
 // syntax colours with changed words marked, unified or side by side, a cursor moved by keys or clicks, and line
 // comments drawn as rows of their own under their line, written in a composer that floats over the list. A rename shows
 // its old path, a binary file a row of its own, and a large file's lines wait until asked for (`onLoad`). With `onHunk`
-// and `hunkLabel`, a click on a hunk's header acts on that hunk (the Git panel stages it).
+// and `hunkLabel`, a click on a hunk's header acts on that hunk (the Git panel stages it). With `onViewed`, each file
+// can be marked viewed (`v`), which folds it and ticks its header; `onChange` hears every comment added, edited or removed.
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex, v_virtual_list, Scrollbar, VirtualListScrollHandle, Input } from "gpui-base";
@@ -41,6 +42,37 @@ export class DiffView {
     this.scroll = VirtualListScrollHandle.new();
     this.range = { start: 0, end: 0 };
     this.seq = 0;
+    this.viewed = new Set(); // the paths marked viewed (`onViewed` keeps them)
+  }
+
+  /** The files viewed now: one newly viewed folds, one no longer viewed (its diff moved) opens again. */
+  setViewed(paths) {
+    for (const p of paths) if (!this.viewed.has(p)) this.folded.add(p);
+    for (const p of this.viewed) if (!paths.has(p)) this.folded.delete(p);
+    this.viewed = new Set(paths);
+  }
+
+  /** Marks the file `f` viewed, or not: a viewed one folds and the cursor goes on to the next file. */
+  toggleViewed(f) {
+    const file = this.files()[f];
+    if (!file || !this.onViewed) return false;
+    const on = !this.viewed.has(file.path);
+    const next = new Set(this.viewed);
+    if (on) next.add(file.path);
+    else next.delete(file.path);
+    this.setViewed(next);
+    this.onViewed(file, on);
+    this.cursor = { f, l: null };
+    if (on) this.jumpFile(true);
+    return true;
+  }
+
+  /** Comments put back from what was kept: placed on their lines at the next read (`set`). */
+  restore(kept) {
+    // The composer's place or comment belongs to what is replaced: it closes with them.
+    this.composer = null;
+    this.comments = kept.map((c) => ({ ...c, id: `${this.id}-${++this.seq}`, f: -1, l: -1, stale: true }));
+    if (this.model) this.set(this.model);
   }
 
   /** A new read of the diff: comments stay on the lines that still exist, the cursor on its file. */
@@ -184,16 +216,19 @@ export class DiffView {
       const at = this.comments.findIndex((x) => x.id === c.edit);
       if (at >= 0 && text) this.comments[at].text = text;
       else if (at >= 0) this.comments.splice(at, 1);
+      this.onChange?.();
       return;
     }
     if (!text) return;
     const file = this.files()[c.f], line = file.lines[c.l];
     this.comments.push({ id: `${this.id}-${++this.seq}`, path: file.path, line: lineNo(line), old: line[0] === "-", code: codeOf(line), text, f: c.f, l: c.l });
+    this.onChange?.();
   }
 
   remove(id) {
     this.comments = this.comments.filter((c) => c.id !== id);
     if (this.composer?.edit === id) this.composer = null;
+    this.onChange?.();
   }
 
   /** The files to read whole: those asked for, and every file a comment is on, so none loses its line as it grows. */
@@ -225,6 +260,7 @@ export class DiffView {
       case "[": this.jumpFile(false); return true;
       case "s": this.split = !this.split; return true;
       case "z": this.foldAll(); return true;
+      case "v": return this.cursor ? this.toggleViewed(this.cursor.f) : false;
       case "enter":
         if (this.cursor?.l === null && held(this.files()[this.cursor.f]) && this.onLoad) this.onLoad(this.files()[this.cursor.f].path);
         else if (this.cursor?.l === null) this.fold(this.cursor.f);
@@ -263,17 +299,24 @@ export class DiffView {
     const on = this.cursor?.f === r.f && this.cursor.l === null;
     const count = this.comments.filter((c) => c.path === file.path && !c.stale).length;
     const slash = file.path.lastIndexOf("/");
+    const viewed = this.viewed.has(file.path);
+    // Drawn only: a list row takes no click of its own, so `v` (or the view's own button) marks it.
+    const tick = h_flex().flex_none().h(20).px(6).gap(4).items_center().rounded(RADIUS.sm).border_1()
+      .border_color(viewed ? alpha(k.success, 0.5) : k.border).when(viewed, (e) => e.bg(alpha(k.success, 0.12)))
+      .text_size(TEXT.xs).text_color(viewed ? k.success : k.dim)
+      .child(Icon(viewed ? "square-check" : "square", { size: 12 })).child("Viewed");
     return h_flex().h(H.file).px(10).gap(8).items_center().border_b_1().border_t_1().border_color(k.border).bg(on ? k.selected : k.muted).cursor_pointer()
       .child(Icon(folded ? "chevron-right" : "chevron-down", { size: 14, color: k.mutedFg }))
       .child(h_flex().flex_1().min_w(0).text_size(TEXT.sm).font_family(mono())
         .when(Boolean(file.old_path), (e) => e.child(div().flex_none().text_color(k.mutedFg).child(`${file.old_path} → `)))
         .child(div().flex_none().text_color(k.mutedFg).child(slash >= 0 ? file.path.slice(0, slash + 1) : ""))
-        .child(div().truncate().font_semibold().text_color(k.foreground).child(file.path.slice(slash + 1))))
+        .child(div().truncate().font_semibold().text_color(viewed ? k.mutedFg : k.foreground).when(viewed, (e) => e.line_through()).child(file.path.slice(slash + 1))))
       .when(Boolean(file.binary), (e) => e.child(div().flex_none().text_size(TEXT.xs).text_color(k.mutedFg).child("binary")))
       .when(Boolean(file.old_path) && !file.added && !file.removed, (e) => e.child(div().flex_none().text_size(TEXT.xs).text_color(k.mutedFg).child("renamed")))
       .when(count > 0, (e) => e.child(h_flex().gap(4).items_center().text_size(TEXT.xs).text_color(k.ring).child(Icon("message-square", { size: 12 })).child(String(count))))
       .child(div().text_size(TEXT.xs).font_family(mono()).text_color(k.success).child(`+${file.added}`))
-      .child(div().text_size(TEXT.xs).font_family(mono()).text_color(k.destructive).child(`−${file.removed}`));
+      .child(div().text_size(TEXT.xs).font_family(mono()).text_color(k.destructive).child(`−${file.removed}`))
+      .when(Boolean(this.onViewed), (e) => e.child(tick));
   }
 
   pieces(line, tint) {

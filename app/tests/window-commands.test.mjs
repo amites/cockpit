@@ -665,7 +665,7 @@ const SHAPES = {
   // The runner's commands (commands.js), both layouts.
   palette: ["palette", "nav"], keys: ["keys", "nav"], recap: ["recap", "nav"], "recap:": ["recap:needs_you", "nav"],
   "next-waiting": ["next-waiting", "nav"], "next:blocked": ["next:blocked", "nav"], "next:done": ["next:done", "nav"],
-  panel: ["panel", "nav"], "panel:": ["panel:review", "nav"], "doc:": ["doc:deploy", "nav"], "go:": ["go:inbox", "nav"], "group:": ["group:todo:acme", "nav"],
+  panel: ["panel", "nav"], "panel:": ["panel:review", "nav"], "panel-full": ["panel-full", "nav"], "doc:": ["doc:deploy", "nav"], "go:": ["go:inbox", "nav"], "group:": ["group:todo:acme", "nav"],
   "via:": ["via:chat|chat:mode", "nav"], pr: ["pr", "nav"], ticket: ["ticket", "nav"],
   resume: ["resume", "allowed"], "link:": ["link:https://acme.example/x", "nav"], "target:": [`target:act:merge:${PR}`, "nav"],
   update: ["update", "nav"], settings: ["settings", "nav"], "settings:": ["settings:health", "nav"], diagnostics: ["diagnostics", "nav"], usage: ["usage", "nav"], start: ["start", "nav"],
@@ -830,7 +830,7 @@ function views(mod, f) {
 }
 
 /** What a command did beyond navigating: hub actions and requests, CLI runs other than a row's focus, Herdr commands. */
-const NAV_RUNS = new Set(["agent.focus", "pane.split", "layout.select", "layout.show", "layout.hide", "layout.switch", "space.select", "tab.select", "tab.unsettle", "terminal.peek"]);
+const NAV_RUNS = new Set(["agent.focus", "pane.split", "layout.select", "layout.show", "layout.hide", "layout.resize", "layout.switch", "space.select", "tab.select", "tab.unsettle", "terminal.peek"]);
 function effects(f, since) {
   const out = [...f.effects.slice(since.effects)];
   out.push(...f.acts.slice(since.acts).map((a) => `act ${a.app} ${a.action}`));

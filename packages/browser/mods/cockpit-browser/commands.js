@@ -17,6 +17,7 @@ import { keyed, take } from "./person.js";
 import { openMenu } from "./ui.js";
 import { undoToast } from "./agentsui.js";
 import { projectPanels } from "./projects.js";
+import { extraPanels } from "./extras.js";
 import { MOD } from "./mod.js";
 import { GROUP_SCREENS, GROUP_APPS, SELECTED, selection } from "./groups.js";
 
@@ -92,6 +93,7 @@ export const CATALOGUE = [
   entry("cockpit.pr", "This branch's PR", "git-pull-request", "This agent", "pull request github"),
   entry("cockpit.ticket", "This branch's ticket", "ticket", "This agent", "linear jira issue"),
   entry("cockpit.panel", "Side panel", "panel-right", "Side panel", "show review runbook files changes toggle"),
+  entry("cockpit.panel-full", "Side panel: Full width", "maximize", "Side panel", "full window wide maximize expand review"),
   entry("cockpit.panel:show", "Side panel: Show", "layout", "Side panel", "charts tables diagrams"),
   entry("cockpit.panel:review", "Side panel: Review", "git-pull-request", "Side panel", "diff comments"),
   entry("cockpit.panel:runbook", "Side panel: Runbook", "book", "Side panel", "steps ticket"),
@@ -273,10 +275,47 @@ export function openPanel(name) {
   if (shared("cockpit.app") !== screens().work) showWork();
 }
 
-/** Closes the side panel, and says so: the drawer on the edge takes over from the flag. */
+/** Closes the side panel, and says so: the drawer on the edge takes over from the flag. A full panel gives the agent's
+ * view back first, so it opens at its own width next time. */
 export function closePanel() {
+  if (panelFull()) leaveFull();
   setShared(PANELED, false);
   run("layout.hide", { id: "panel" });
+}
+
+/** The width the panel had in each layout before it filled the work area, kept while it does: `{[layout]: px}`. */
+export const PANEL_FULL = "cockpit.panel.full";
+const PANEL_PX = 420;
+
+/** The widths kept per layout, well formed only. */
+function fullWidths() {
+  const kept = shared(PANEL_FULL);
+  return kept && typeof kept === "object" && !Array.isArray(kept) ? kept : {};
+}
+
+/** Whether the shown layout's side panel fills the work area: open, with the agent's view beside it hidden. */
+export function panelFull(tree) {
+  return panelOpen(tree) && Boolean(nodeOf("view", tree)?.hidden);
+}
+
+/** Gives the agent's view back and the panel its width from before. */
+function leaveFull() {
+  const name = shownLayout();
+  const { [name]: px, ...rest } = fullWidths();
+  run("layout.show", { id: "view" });
+  run("layout.resize", { id: "panel", px: Number.isFinite(px) && px > 0 ? px : PANEL_PX });
+  setShared(PANEL_FULL, rest);
+}
+
+/** Has the side panel fill the work area, the agent's view hidden behind it, or go back beside the agent. A closed panel
+ * opens full on the child it last showed. */
+export function togglePanelFull() {
+  if (panelFull()) return leaveFull();
+  const px = nodeOf("panel")?.size?.px;
+  openPanel();
+  setShared(PANEL_FULL, { ...fullWidths(), [shownLayout()]: Number.isFinite(px) && px > 0 ? px : PANEL_PX });
+  run("layout.hide", { id: "view" });
+  run("layout.resize", { id: "panel", weight: 1 });
 }
 
 /** Opens the side panel on that child, or closes it when it already shows it. */
@@ -660,6 +699,7 @@ const WINDOW = {
   "next:done": next("done"),
   panel: () => togglePanel(null),
   "panel:": (name) => togglePanel(name),
+  "panel-full": () => togglePanelFull(),
   "doc:": (name, _cx, ctx) => {
     openPanel("show");
     run(ctx.person ? keyed(`cockpit.show:go:${name}`) : `cockpit.show:go:${name}`);
@@ -732,7 +772,7 @@ const hasScreen = (layout, child) => Boolean(screensOf(layout)?.list.some((s) =>
 function argOk(name, arg, layout) {
   if (name === "go:") return arg === "work" || hasScreen(layout, arg);
   if (name === "via:") return arg.includes("|") && hasScreen(layout, arg.slice(0, arg.indexOf("|")));
-  if (name === "panel:") return has(PANELS, arg);
+  if (name === "panel:") return has(PANELS, arg) || (extraPanels().some((p) => p.id === arg) && Boolean(nodeOf(arg)));
   return true;
 }
 
