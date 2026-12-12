@@ -133,8 +133,8 @@ pub fn model(inputs: &Inputs, ctx: &Ctx, local: &mut Local) -> (Vec<Line<'static
     if !cleanup.children.is_empty() {
         top.push(cleanup);
     }
-    if !inputs.archived.is_empty() {
-        top.push(archived(&inputs.archived));
+    if inputs.archived.iter().any(is_archived) {
+        top.push(archived(&inputs.archived, true));
     }
     (head, top)
 }
@@ -380,6 +380,7 @@ fn review_row(pr: &Value) -> Row {
         acts.push(RowAct::new("mute repo", 'm', call("set_muted", vec![json!(s(pr, "repo")), json!(true)])));
     }
     acts.push(archive_act(pr, true));
+    acts.push(ignore_act(pr));
     let by = if s(pr, "authorName").is_empty() { s(pr, "author") } else { s(pr, "authorName") };
     let asked = if is_direct { "asked of you" } else { "asked of your team" };
     let info = vec![
@@ -404,9 +405,33 @@ fn review_row(pr: &Value) -> Row {
         .item(pr)
 }
 
-/// Archives a PR, or brings it back: it leaves the inbox and waits under Archived while it is open.
+/// The label and key of the act that ignores a PR, and of the one that brings back an archived or ignored one.
+pub const IGNORE: (&str, char) = ("ignore", 'i');
+pub const RESTORE: (&str, char) = ("restore", 'u');
+/// The hub's actions that archive and ignore.
+const SET_ARCHIVED: &str = "set_archived";
+const SET_IGNORED: &str = "set_ignored";
+
+/// Archives a PR: it leaves the inbox and waits under Archived while it is open.
 pub fn archive_act(pr: &Value, on: bool) -> RowAct {
-    RowAct::new(if on { "archive" } else { "unarchive" }, 'a', call("set_archived", vec![json!(s(pr, "url")), json!(on)]))
+    RowAct::new(if on { "archive" } else { "unarchive" }, 'a', call(SET_ARCHIVED, vec![json!(s(pr, "url")), json!(on)]))
+}
+
+/// A PR's ignored entry (`cockpit_core::ignored::pr_entry`), its reference as the rows say it.
+pub fn ignored_entry(pr: &Value) -> Value {
+    let mut entry = cockpit_core::ignored::pr_entry(pr);
+    entry["ref"] = json!(reference(pr));
+    entry
+}
+
+/// Ignores a PR: it leaves the inbox for good, listed under Archived until restored.
+pub fn ignore_act(pr: &Value) -> RowAct {
+    RowAct::new(IGNORE.0, IGNORE.1, call(SET_IGNORED, vec![ignored_entry(pr), json!(true)]))
+}
+
+/// Whether a PR taken out of the lists was archived (rather than ignored).
+fn is_archived(pr: &Value) -> bool {
+    pr[archive::HIDDEN_AS] != archive::IGNORED
 }
 
 /// What an archived PR was in the inbox, as its row says it.
@@ -419,9 +444,14 @@ fn archived_from(pr: &Value) -> &'static str {
     }
 }
 
-/// The archived PRs still open, folded: each brought back with `a` (unarchive) or opened; one that closes leaves.
-fn archived(prs: &[Value]) -> Row {
-    let mut section = Row::text("archived", heading("archive", "Archived", &format!("{} still open", prs.len()))).folded();
+/// The archived PRs still open (the ignored ones taken out are left to `ignored`), folded or not: each brought back
+/// with `u` (restore) or opened; one that closes leaves.
+pub fn archived(prs: &[Value], folded: bool) -> Row {
+    let prs: Vec<&Value> = prs.iter().filter(|pr| is_archived(pr)).collect();
+    let mut section = Row::text("archived", heading("archive", "Archived", &format!("{} still open", prs.len())));
+    if folded {
+        section = section.folded();
+    }
     for pr in prs {
         let from = archived_from(pr);
         let info = vec![
@@ -436,7 +466,10 @@ fn archived(prs: &[Value]) -> Row {
             notes: (from.into(), dim()),
             age: ago(s(pr, "updatedAt")),
         };
-        let acts = vec![archive_act(pr, false).main(), RowAct::new("open", 'o', open(s(pr, "url")))];
+        let restore = RowAct::new(RESTORE.0, RESTORE.1, call(SET_ARCHIVED, vec![json!(s(pr, "url")), json!(false)])).main();
+        let acts = vec![restore, RowAct::new("open", 'o', open(s(pr, "url")))];
+        let mut item = pr.clone();
+        item["hidden"] = json!(archive::ARCHIVED);
         section.add(
             Row::cells(s(pr, "url"), cells, format!("{} {}", reference(pr), s(pr, "title")))
                 .acts(acts)
@@ -445,7 +478,44 @@ fn archived(prs: &[Value]) -> Row {
                 .status(s(pr, "url"))
                 .section("Archived")
                 .kind(Kind::Archived)
-                .item(pr),
+                .item(&item),
+        );
+    }
+    section
+}
+
+/// The ignored PRs from their entries, open or closed: each brought back with `u` (restore) or opened.
+pub fn ignored(entries: &[Value]) -> Row {
+    let mut section = Row::text("ignored", heading("ignore", "Ignored", &format!("{}", entries.len())));
+    for entry in entries {
+        let (url, label) = (s(entry, "url"), s(entry, "sourceLabel"));
+        let note = if label.is_empty() { archive::IGNORED.to_string() } else { format!("{} · {label}", archive::IGNORED) };
+        let info = vec![
+            Line::from(vec![Span::styled(format!("{}  ", s(entry, "ref")), dim()), Span::styled(s(entry, "title").to_string(), strong())]),
+            Line::styled(note.clone(), dim()),
+            Line::styled(url.to_string(), dim()),
+        ];
+        let cells = Cells {
+            lead: vec![(icon("ignore").into(), dim())],
+            reference: (s(entry, "ref").to_string(), dim()),
+            title: (s(entry, "title").into(), dim()),
+            notes: (note, dim()),
+            age: String::new(),
+        };
+        let mut acts = vec![RowAct::new(RESTORE.0, RESTORE.1, call(SET_IGNORED, vec![entry.clone(), json!(false)])).main()];
+        if !url.is_empty() {
+            acts.push(RowAct::new("open", 'o', open(url)));
+        }
+        let mut item = entry.clone();
+        item["hidden"] = json!(archive::IGNORED);
+        section.add(
+            Row::cells(s(entry, "key"), cells, format!("{} {}", s(entry, "ref"), s(entry, "title")))
+                .acts(acts)
+                .info(info)
+                .status(url)
+                .section("Ignored")
+                .kind(Kind::Ignored)
+                .item(&item),
         );
     }
     section
@@ -610,20 +680,20 @@ mod tests {
     }
 
     #[test]
-    fn an_archived_pr_waits_folded_under_archived_and_a_brings_it_back() {
+    fn an_archived_pr_waits_folded_under_archived_and_u_brings_it_back() {
         let mut mine = pr("docs", 5, "me");
         mine["title"] = json!("Fix the typo in the plan table");
         let data = json!({"direct": [pr("api", 1, "maya")], "team": [], "botRepos": [], "mine": [mine]});
-        let (data, taken) = archive::split(Some(data), &["https://github.com/acme/docs/pull/5".to_string()]);
+        let (data, taken) = archive::split(Some(data), &["https://github.com/acme/docs/pull/5".to_string()], &[]);
         assert!(list(data.as_ref().unwrap(), "mine").is_empty(), "it leaves my PRs");
-        let section = archived(&taken);
+        let section = archived(&taken, true);
         assert_eq!(section.key, "archived");
         assert!(!section.expand, "the archive starts folded");
         let row = &section.children[0];
         assert_eq!((row.key.as_str(), row.kind, row.section.as_str()), ("https://github.com/acme/docs/pull/5", Kind::Archived, "Archived"));
         let back = row.acts.iter().find(|a| a.act.main).expect("a main action");
         let call = back.call.as_ref().expect("it calls the hub");
-        assert_eq!((back.act.label.as_str(), back.act.key, call.function), ("unarchive", Some('a'), "set_archived"));
+        assert_eq!((back.act.label.as_str(), back.act.key, call.function), ("restore", Some('u'), "set_archived"));
         assert_eq!(call.args, vec![json!("https://github.com/acme/docs/pull/5"), json!(false)]);
         assert_eq!(archived_from(row.item.as_ref().unwrap()), "yours");
     }
@@ -634,6 +704,43 @@ mod tests {
         let act = row.acts.iter().find(|a| a.act.label == "archive").expect("an archive action");
         let call = act.call.as_ref().unwrap();
         assert_eq!((act.act.key, call.function, &call.args), (Some('a'), "set_archived", &vec![json!("https://github.com/acme/api/pull/1"), json!(true)]));
+    }
+
+    #[test]
+    fn every_review_request_can_be_ignored_with_i_by_its_entry() {
+        let mut pr = pr("api", 1, "maya");
+        pr["source"] = json!("group:acme");
+        pr["sourceLabel"] = json!("Acme");
+        let row = review_row(&pr);
+        let act = row.acts.iter().find(|a| a.act.label == "ignore").expect("an ignore action");
+        let call = act.call.as_ref().unwrap();
+        assert_eq!((act.act.key, call.function), (Some('i'), "set_ignored"));
+        let entry = &call.args[0];
+        assert_eq!(
+            (entry["kind"].as_str(), entry["key"].as_str(), entry["ref"].as_str()),
+            (Some("pr"), Some("https://github.com/acme/api/pull/1"), Some("api#1"))
+        );
+        assert_eq!((entry["source"].as_str(), entry["sourceLabel"].as_str(), &call.args[1]), (Some("group:acme"), Some("Acme"), &json!(true)));
+        assert!(entry.get("pr").is_none(), "no `pr` field: the hub would unwrap it");
+    }
+
+    #[test]
+    fn an_ignored_pr_is_listed_from_its_entry_and_u_restores_it() {
+        let data = json!({"direct": [pr("api", 1, "maya"), pr("api", 2, "maya")], "team": [], "botRepos": [], "mine": []});
+        let (_, taken) = archive::split(Some(data), &["https://github.com/acme/api/pull/1".to_string()], &["https://github.com/acme/api/pull/2".to_string()]);
+        let open = archived(&taken, false);
+        assert!(open.expand, "unfolded when asked");
+        let keys: Vec<&str> = open.children.iter().map(|r| r.key.as_str()).collect();
+        assert_eq!(keys, ["https://github.com/acme/api/pull/1"], "the ignored one is not archived");
+        assert_eq!(open.children[0].item.as_ref().unwrap()["hidden"], "archived");
+        let entry = ignored_entry(&pr("api", 2, "maya"));
+        let section = ignored(std::slice::from_ref(&entry));
+        let row = &section.children[0];
+        assert_eq!((row.kind, row.item.as_ref().unwrap()["hidden"].as_str()), (Kind::Ignored, Some("ignored")));
+        let back = row.acts.iter().find(|a| a.act.main).unwrap();
+        let call = back.call.as_ref().unwrap();
+        assert_eq!((back.act.label.as_str(), back.act.key, call.function), ("restore", Some('u'), "set_ignored"));
+        assert_eq!(call.args, vec![entry, json!(false)]);
     }
 
     #[test]

@@ -1,0 +1,31 @@
+{
+  "calls": [],
+  "error": null,
+  "files": {
+    "home/.config/cockpit/ignored.json": [
+      {
+        "at": 0,
+        "key": "https://github.com/acme/api/pull/2198",
+        "kind": "pr",
+        "ref": "api#2198",
+        "source": "github",
+        "sourceLabel": "GitHub",
+        "title": "Count exports",
+        "url": "https://github.com/acme/api/pull/2198"
+      },
+      {
+        "at": 0,
+        "key": "https://github.com/acme/web/pull/77",
+        "kind": "pr",
+        "ref": "web#77",
+        "source": "github",
+        "sourceLabel": "GitHub",
+        "title": "Try the old styles again",
+        "url": "https://github.com/acme/web/pull/77"
+      }
+    ]
+  },
+  "note": "ignored: listed under Archived until restored",
+  "pending": {},
+  "refreshing": []
+}

@@ -22,27 +22,106 @@ fn results_dir() -> PathBuf {
     files::cache().join("requests").join("results")
 }
 
-/// The folders the view reads: the config's (muted.json, archived.json), Claude's costs, and the requests' outcomes.
+/// The folders the view reads: the config's (muted.json, archived.json, ignored.json, the groups), Claude's costs, and
+/// the requests' outcomes.
 pub fn dirs() -> Vec<PathBuf> {
     vec![files::config_dir(), files::cache().join("costs"), results_dir()]
 }
 
-/// The view for `{group: "feature" | "status", source?: <project group id>}`, from the hub's documents (the cache files
-/// before the hub has them): with a `source`, that project group's requests alone.
+/// The tabs: every source's requests, GitHub's, a code group's (`group:<id>`), and the archived and ignored PRs.
+pub const TAB_ALL: &str = "all";
+pub const TAB_GITHUB: &str = "github";
+pub const TAB_ARCHIVED: &str = "archived";
+/// How the tabs read.
+const LABEL_ALL: &str = "All";
+const LABEL_ARCHIVED: &str = "Archived";
+/// The tabs' kinds.
+const KIND_ALL: &str = "all";
+const KIND_GITHUB: &str = "github";
+const KIND_GROUP: &str = "group";
+const KIND_ARCHIVED: &str = "archived";
+
+/// The view for `{group: "feature" | "status", tab?: "all" | "github" | "group:<id>" | "archived", source?: <project
+/// group id>}`, from the hub's documents (the cache files before the hub has them). With a `tab`, that tab's requests
+/// (it wins over `source`); with a `source` alone, that project group's requests; with neither, GitHub's. Every build
+/// lists the tabs with their counts.
 pub fn view(args: &Value, doc: &dyn Fn(&str) -> Value) -> Value {
     let pick = |name: &str| {
         let value = doc(name);
         if value.is_null() { files::load(&files::cache().join(format!("{name}.json"))) } else { Some(value) }
     };
+    let listed = cockpit_core::groups::load();
+    let (github, groups) = (pick("inbox"), pick("groups"));
+    let tab = args["tab"].as_str().filter(|t| [TAB_ALL, TAB_GITHUB, TAB_ARCHIVED].contains(t) || cockpit_core::groups::id_of(t).is_some());
     let source = args["source"].as_str().filter(|s| crate::inputs::is_group_id(s));
-    let inputs = match source {
-        Some(id) => Inputs::of(crate::inputs::group_inbox(pick("groups").as_ref(), id), None, None),
-        None => Inputs::of(pick("inbox"), pick("ci"), pick("brief")),
+    let inputs = match (tab, source) {
+        (Some(TAB_ALL | TAB_ARCHIVED), _) => Inputs::of(crate::inputs::all_inbox(github.clone(), groups.as_ref(), &listed), pick("ci"), pick("brief")),
+        (Some(TAB_GITHUB), _) | (None, None) => Inputs::of(crate::inputs::github_inbox(github.clone()), pick("ci"), pick("brief")),
+        (Some(tab), _) => Inputs::of(crate::inputs::group_inbox(groups.as_ref(), cockpit_core::groups::id_of(tab).unwrap_or_default()), None, None),
+        (None, Some(id)) => Inputs::of(crate::inputs::group_inbox(groups.as_ref(), id), None, None),
     };
     static LOCAL: Mutex<Option<Local>> = Mutex::new(None);
     let mut local = LOCAL.lock().unwrap_or_else(|e| e.into_inner());
     let local = local.get_or_insert_with(Local::default);
-    model_of(&inputs, &Config::load(), args["group"] == "status", local, results())
+    let mut out = model_of(&inputs, &Config::load(), args["group"] == "status", local, results());
+    if let Some(tab) = tab {
+        on_tab(&mut out, tab, &inputs);
+    }
+    let hidden = (crate::archive::load(), crate::archive::keys(&inputs.ignored));
+    out["tabs"] = Value::Array(tabs(github, groups.as_ref(), &listed, &inputs.muted, &hidden, inputs.ignored.len()));
+    out
+}
+
+/// The view as a tab shows it: the archived section only on the Archived tab, where it is all there is, unfolded, with
+/// the ignored PRs beside it.
+pub fn on_tab(out: &mut Value, tab: &str, inputs: &Inputs) {
+    out["tab"] = json!(tab);
+    if tab == TAB_ARCHIVED {
+        let sections = [model::archived(&inputs.archived, false), model::ignored(&inputs.ignored)];
+        out["sections"] = Value::Array(sections.iter().map(|row| row_json(row, "")).collect());
+    } else if let Some(sections) = out["sections"].as_array_mut() {
+        sections.retain(|s| s["key"] != crate::archive::ARCHIVED);
+    }
+}
+
+/// How many requests a document lists once the hidden ones are taken out: unique URLs over those asked of me, of my
+/// team (but in muted repos) and mine; and how many archived ones are still open.
+fn count(doc: Option<Value>, muted: &[String], (archived, ignored): &(Vec<String>, Vec<String>)) -> (usize, usize, HashSet<String>) {
+    let (kept, taken) = crate::archive::split(doc, archived, ignored);
+    let kept = kept.unwrap_or(Value::Null);
+    let team = list(&kept, "team").iter().filter(|pr| !muted.iter().any(|m| pr["repo"] == m.as_str()));
+    let urls: HashSet<String> = list(&kept, "direct").iter().chain(team).chain(list(&kept, "mine")).map(|pr| s(pr, "url").to_string()).collect();
+    let open = taken.iter().filter(|pr| pr[crate::archive::HIDDEN_AS] == crate::archive::ARCHIVED).count();
+    (urls.len(), open, urls)
+}
+
+/// The tabs, each with its count: All, GitHub (when a group has code to tell it apart from), each code group in the
+/// config's order, and Archived (the archived PRs still open and the ignored ones).
+pub fn tabs(
+    github: Option<Value>,
+    groups: Option<&Value>,
+    listed: &[cockpit_core::groups::Listed],
+    muted: &[String],
+    hidden: &(Vec<String>, Vec<String>),
+    ignored: usize,
+) -> Vec<Value> {
+    let tab = |id: &str, label: &str, kind: &str, count: usize| json!({"id": id, "label": label, "kind": kind, "count": count});
+    let (github_count, mut archived, mut all) = count(crate::inputs::github_inbox(github), muted, hidden);
+    let mut middle = Vec::new();
+    let code: Vec<&cockpit_core::groups::Listed> = listed.iter().filter(|g| g.code.is_some()).collect();
+    if !code.is_empty() {
+        middle.push(tab(TAB_GITHUB, cockpit_core::ignored::GITHUB_LABEL, KIND_GITHUB, github_count));
+    }
+    for group in code {
+        let (n, open, urls) = count(crate::inputs::group_inbox(groups, &group.id), muted, hidden);
+        archived += open;
+        all.extend(urls);
+        middle.push(tab(&cockpit_core::groups::source(&group.id), &group.name, KIND_GROUP, n));
+    }
+    let mut out = vec![tab(TAB_ALL, LABEL_ALL, KIND_ALL, all.len())];
+    out.extend(middle);
+    out.push(tab(TAB_ARCHIVED, LABEL_ARCHIVED, KIND_ARCHIVED, archived + ignored));
+    out
 }
 
 /// The outcomes the mod wrote for requests, by file name.
@@ -243,6 +322,7 @@ fn kind(kind: Kind) -> &'static str {
         Kind::Brief => "brief",
         Kind::Muted => "muted",
         Kind::Archived => "archived",
+        Kind::Ignored => "ignored",
         Kind::Worktree => "worktree",
     }
 }
@@ -339,6 +419,110 @@ mod tests {
         let empty = model_of(&Inputs::default(), &Config::from(json!({})), true, &mut local, json!({}));
         assert_eq!((empty["state"].as_str(), empty["group"].as_str()), (Some("empty"), Some("status")));
         assert!(empty["message"].as_str().unwrap().starts_with("No data yet"));
+    }
+
+    fn group_pr(group: &str, number: u64) -> Value {
+        json!({"repo": format!("{group}/web"), "number": number, "title": "MR", "url": format!("https://git.test/{group}/web/-/merge_requests/{number}"),
+            "group": group, "updatedAt": "2026-10-27T10:00:00Z"})
+    }
+
+    fn groups_doc() -> Value {
+        json!({"acme": {"name": "Acme", "direct": [group_pr("acme", 1)], "mine": [group_pr("acme", 2)], "merged": [],
+                        "fresh": {"code": {"at": 1000, "next": 2000, "every": 60000}}},
+               "beta": {"name": "Beta", "direct": [group_pr("beta", 3)], "mine": [], "merged": []}})
+    }
+
+    fn listed() -> Vec<cockpit_core::groups::Listed> {
+        cockpit_core::groups::listed(&json!({"groups": [
+            {"id": "acme", "name": "Acme", "code": {"command": ["x"]}},
+            {"id": "notes", "name": "Notes", "todo": {"command": ["y"]}},
+            {"id": "beta", "name": "Beta", "code": {"command": ["z"]}}
+        ]}))
+    }
+
+    #[test]
+    fn all_merges_github_and_every_code_group_each_row_saying_its_source() {
+        let all = crate::inputs::all_inbox(Some(fixture("inbox.json")), Some(&groups_doc()), &listed()).unwrap();
+        let direct = all["direct"].as_array().unwrap();
+        let sources: HashSet<(&str, &str)> = direct.iter().map(|pr| (pr["source"].as_str().unwrap(), pr["sourceLabel"].as_str().unwrap())).collect();
+        assert!(
+            sources.contains(&("github", "GitHub")) && sources.contains(&("group:acme", "Acme")) && sources.contains(&("group:beta", "Beta")),
+            "{sources:?}"
+        );
+        assert!(all["mine"].as_array().unwrap().iter().all(|pr| pr["source"].is_string()));
+        assert_eq!(all["hub"]["fresh"]["group:acme"]["label"], "Acme");
+        assert_eq!(all["hub"]["fresh"]["group:acme"]["source"], "group:acme");
+        assert!(all["hub"]["fresh"]["group:beta"].is_null(), "a group read never yet has no chip");
+    }
+
+    #[test]
+    fn without_githubs_document_all_is_the_groups_in_this_versions_shape() {
+        let all = crate::inputs::all_inbox(None, Some(&groups_doc()), &listed()).unwrap();
+        assert_eq!(all["version"].as_i64(), Some(model::INBOX_VERSION));
+        assert_eq!(all["direct"].as_array().unwrap().len(), 2);
+        let other = crate::inputs::all_inbox(Some(json!({"version": 999, "direct": [{"url": "x"}]})), Some(&groups_doc()), &listed()).unwrap();
+        assert_eq!((other["version"].as_i64(), other["direct"].as_array().unwrap().len()), (Some(model::INBOX_VERSION), 2), "another version's is left out");
+        assert!(crate::inputs::all_inbox(None, None, &listed()).is_none());
+        let inputs = Inputs { data: Some(all), ..Inputs::default() };
+        assert!(model::usable(&inputs).is_some());
+    }
+
+    #[test]
+    fn tabs_count_what_each_shows_once_hidden_and_muted_are_taken_out() {
+        let github = json!({"version": 1, "direct": [{"url": "https://github.com/acme/api/pull/1"}, {"url": "https://github.com/acme/api/pull/2"}],
+            "team": [{"repo": "noisy", "url": "https://github.com/acme/noisy/pull/3"}, {"repo": "web", "url": "https://github.com/acme/web/pull/4"}],
+            "mine": [{"url": "https://github.com/acme/api/pull/1"}, {"url": "https://github.com/acme/docs/pull/5"}]});
+        let hidden = (vec!["https://github.com/acme/docs/pull/5".to_string()], vec!["https://git.test/acme/web/-/merge_requests/2".to_string()]);
+        let tabs = tabs(Some(github.clone()), Some(&groups_doc()), &listed(), &["noisy".to_string()], &hidden, 2);
+        let seen: Vec<(&str, &str, &str, u64)> =
+            tabs.iter().map(|t| (t["id"].as_str().unwrap(), t["label"].as_str().unwrap(), t["kind"].as_str().unwrap(), t["count"].as_u64().unwrap())).collect();
+        assert_eq!(
+            seen,
+            [
+                ("all", "All", "all", 5),
+                ("github", "GitHub", "github", 3),
+                ("group:acme", "Acme", "group", 1),
+                ("group:beta", "Beta", "group", 1),
+                ("archived", "Archived", "archived", 3)
+            ],
+            "the archived count is the archived PRs still open and the ignored entries"
+        );
+        let alone = super::tabs(Some(github), None, &[], &[], &(vec![], vec![]), 0);
+        assert_eq!(alone.iter().map(|t| t["id"].as_str().unwrap()).collect::<Vec<_>>(), ["all", "archived"], "no GitHub tab with no group to tell apart");
+    }
+
+    #[test]
+    fn the_archived_tab_lists_archived_and_ignored_prs_with_their_restore_and_the_others_leave_them_out() {
+        facts::freeze("2026-10-28T10:00:00Z");
+        let all = crate::inputs::all_inbox(Some(fixture("inbox.json")), Some(&groups_doc()), &listed());
+        let archived_url = "https://git.test/acme/web/-/merge_requests/1";
+        let entry = model::ignored_entry(&crate::inputs::stamp(json!({"mine": [group_pr("acme", 2)]}), "group:acme", "Acme")["mine"][0]);
+        let ignored = vec![entry.clone()];
+        let (data, taken) = crate::archive::split(all, &[archived_url.to_string()], &crate::archive::keys(&ignored));
+        let inputs = Inputs { data, archived: taken, ignored, ..Inputs::default() };
+        let mut local = Local::fixed(HashMap::new(), Vec::new());
+        let config = Config::from(json!({}));
+        let mut out = model_of(&inputs, &config, false, &mut local, json!({}));
+        on_tab(&mut out, TAB_ARCHIVED, &inputs);
+        let sections = out["sections"].as_array().unwrap();
+        assert_eq!(sections.iter().map(|s| s["key"].as_str().unwrap()).collect::<Vec<_>>(), ["archived", "ignored"]);
+        let row = &sections[0]["children"][0];
+        assert_eq!((row["kind"].as_str(), row["expand"].as_bool(), row["item"]["hidden"].as_str()), (Some("archived"), Some(true), Some("archived")));
+        assert_eq!((row["item"]["source"].as_str(), row["item"]["sourceLabel"].as_str()), (Some("group:acme"), Some("Acme")));
+        let restore = row["acts"].as_array().unwrap().iter().find(|a| a["label"] == "restore").unwrap();
+        assert_eq!((restore["key"].as_str(), &restore["call"]), (Some("u"), &json!({"fn": "set_archived", "args": [archived_url, false]})));
+        let ignored_row = &sections[1]["children"][0];
+        assert_eq!((ignored_row["kind"].as_str(), ignored_row["item"]["hidden"].as_str()), (Some("ignored"), Some("ignored")));
+        assert_eq!(ignored_row["cells"]["notes"], "ignored · Acme");
+        let restore = ignored_row["acts"].as_array().unwrap().iter().find(|a| a["label"] == "restore").unwrap();
+        assert_eq!(restore["call"], json!({"fn": "set_ignored", "args": [entry, false]}));
+        let mut all_tab = model_of(&inputs, &config, false, &mut local, json!({}));
+        assert!(all_tab["sections"].as_array().unwrap().iter().any(|s| s["key"] == "archived"), "without a tab the folded archive stays");
+        on_tab(&mut all_tab, TAB_ALL, &inputs);
+        assert!(!all_tab["sections"].as_array().unwrap().iter().any(|s| s["key"] == "archived" || s["key"] == "ignored"));
+        let mut acts = Vec::new();
+        labels(&all_tab, &mut acts);
+        assert!(acts.iter().any(|l| l == "ignore"), "the rows can be ignored");
     }
 
     #[test]

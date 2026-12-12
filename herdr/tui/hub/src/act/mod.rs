@@ -3,6 +3,7 @@
 
 mod book;
 mod doctor;
+mod hidden;
 mod inbox;
 mod land;
 mod mail;
@@ -80,6 +81,7 @@ fn action(app: &str, name: &str) -> Option<Action> {
         ("inbox", "open_url") => inbox::open_url,
         ("inbox", "set_muted") => inbox::set_muted,
         ("inbox", "set_archived") => inbox::set_archived,
+        ("inbox", "set_ignored") => hidden::set_ignored,
         ("home", "pin_order") => pins::pin_order,
         ("inbox", "fix_ci") => inbox::fix_ci,
         ("inbox", "address_review") => inbox::address_review,
@@ -132,6 +134,7 @@ fn action(app: &str, name: &str) -> Option<Action> {
         ("todo", "task_add") => todo::task_add,
         ("todo", "task_update") => todo::task_update,
         ("todo", "task_move") => todo::task_move,
+        ("todo", "set_ignored") => hidden::set_ignored,
         ("monitor", "investigate") => monitor::investigate,
         ("monitor", "fix") => monitor::fix,
         ("monitor", "bug") => monitor::bug,

@@ -1596,7 +1596,11 @@ fn group_findings(config: &Value, doc: &Value, found: &dyn Fn(&str) -> bool) -> 
             out.push(("warn", "groups.spaces".to_string(), format!("the space {} names the group {group}, which the config does not have", space["name"])));
         }
         if !matches!(space["app"].as_str(), Some("inbox" | "todo")) {
-            out.push(("warn", "groups.spaces".to_string(), format!("the space {} has a group but no app (inbox or todo): it opens as a plain space", space["name"])));
+            out.push((
+                "warn",
+                "groups.spaces".to_string(),
+                format!("the space {} has a group but no app (inbox or todo): it opens as a plain space", space["name"]),
+            ));
         }
     }
     out

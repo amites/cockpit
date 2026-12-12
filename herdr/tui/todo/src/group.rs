@@ -45,7 +45,13 @@ pub fn rows(group: &Value, show_done: bool, filter: &str) -> Vec<Row> {
         let pid = project["id"].as_str().unwrap_or_default();
         let name = project["name"].as_str().unwrap_or(pid).to_string();
         let mut sections: Vec<(Option<String>, String)> = vec![(None, "No section".into())];
-        sections.extend(project["sections"].as_array().into_iter().flatten().map(|s| (s["id"].as_str().map(str::to_string), s["name"].as_str().unwrap_or_default().to_string())));
+        sections.extend(
+            project["sections"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|s| (s["id"].as_str().map(str::to_string), s["name"].as_str().unwrap_or_default().to_string())),
+        );
         let in_project: Vec<&&Value> = tasks.iter().filter(|t| t["projectId"].as_str() == Some(pid)).collect();
         if in_project.is_empty() && !filter.is_empty() {
             continue;
@@ -76,15 +82,30 @@ pub enum Mode {
     /// Typing a filter.
     Filter,
     /// Typing a new task's text, for this project and section.
-    Add { project: String, section: Option<String> },
+    Add {
+        project: String,
+        section: Option<String>,
+    },
     /// Editing a task's text.
     Edit(Value),
     /// Picking the section a task moves to.
-    Move { task: Value, at: usize },
+    Move {
+        task: Value,
+        at: usize,
+    },
     /// Asking before a move into a guarded section.
-    Confirm { task: Value, section: String, name: String },
+    Confirm {
+        task: Value,
+        section: String,
+        name: String,
+    },
     /// Asking before a new task goes straight into a guarded section.
-    ConfirmAdd { project: String, section: String, name: String, text: String },
+    ConfirmAdd {
+        project: String,
+        section: String,
+        name: String,
+        text: String,
+    },
 }
 
 /// Sends one hub action: (action, args, armed confirm key).
@@ -392,7 +413,14 @@ impl GroupApp {
             None => Span::styled("  waiting for the first read", Style::default().add_modifier(Modifier::DIM)),
         };
         let open = self.group["tasks"].as_array().map_or(0, |t| t.iter().filter(|t| t["done"] != true).count());
-        frame.render_widget(Paragraph::new(Line::from(vec![Span::styled(format!("{name} · to-do"), Style::default().add_modifier(Modifier::BOLD)), Span::raw(format!("  {open} open")), state])), head);
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled(format!("{name} · to-do"), Style::default().add_modifier(Modifier::BOLD)),
+                Span::raw(format!("  {open} open")),
+                state,
+            ])),
+            head,
+        );
 
         let rows = self.rows();
         let items: Vec<ListItem> = rows
@@ -403,7 +431,10 @@ impl GroupApp {
                 Row::Task(t) => {
                     let mark = if t["done"] == true { "[x]" } else { "[ ]" };
                     let due = t["due"].as_str().map(|d| format!("  {d}")).unwrap_or_default();
-                    ListItem::new(Line::from(vec![Span::raw(format!("    {mark} {}", text(&t["text"]))), Span::styled(due, Style::default().add_modifier(Modifier::DIM))]))
+                    ListItem::new(Line::from(vec![
+                        Span::raw(format!("    {mark} {}", text(&t["text"]))),
+                        Span::styled(due, Style::default().add_modifier(Modifier::DIM)),
+                    ]))
                 }
             })
             .collect();
@@ -417,8 +448,7 @@ impl GroupApp {
             Mode::Add { .. } => format!("new task: {}▏", self.input),
             Mode::Edit(_) => format!("edit: {}▏", self.input),
             Mode::Move { task, at } => {
-                let names: Vec<String> =
-                    self.targets(task).iter().enumerate().map(|(i, (_, n))| if i == *at { format!("[{n}]") } else { n.clone() }).collect();
+                let names: Vec<String> = self.targets(task).iter().enumerate().map(|(i, (_, n))| if i == *at { format!("[{n}]") } else { n.clone() }).collect();
                 format!("move to: {}  (j/k, enter)", names.join("  "))
             }
             Mode::Confirm { name, .. } => format!("move into {name}? It can start an agent on the task. y/n"),
@@ -440,7 +470,12 @@ fn text(value: &Value) -> String {
 fn confirm_sections(id: &str) -> Vec<String> {
     let config = cockpit_core::files::load(&cockpit_core::files::config_dir().join("config.json")).unwrap_or(Value::Null);
     let group = config["groups"].as_array().into_iter().flatten().find(|g| g["id"] == id).cloned().unwrap_or(Value::Null);
-    match group["todo"]["confirmSections"].as_array() {
+    confirm_of(&group["todo"])
+}
+
+/// A to-do section's guarded sections: its `confirmSections`, `CONFIRM_SECTIONS` when it names none.
+pub fn confirm_of(todo: &Value) -> Vec<String> {
+    match todo["confirmSections"].as_array() {
         Some(list) => list.iter().filter_map(Value::as_str).map(str::to_string).collect(),
         None => CONFIRM_SECTIONS.iter().map(|s| s.to_string()).collect(),
     }

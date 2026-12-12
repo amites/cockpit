@@ -1,37 +1,78 @@
 //! The to-do list for the Herdr app's cockpit mod: the view model the hub pushes, and the edits it runs on the file
 //! (the same `Doc` edits the TUI makes, each read fresh from disk, undoable while nobody else wrote the file).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use cockpit_core::files;
+use cockpit_core::groups::Listed;
+use cockpit_core::{files, ignored};
 use serde_json::{Value, json};
 
 use crate::app::todo_path;
 use crate::doc::{self, Doc};
+use crate::group::confirm_of;
 use crate::links;
 
-/// The folders the view reads: the list's and the cache's (the inbox gives ticket keys their URLs).
+/// The folders the view reads: the config's (the list, ignored.json, the groups).
 pub fn dirs() -> Vec<PathBuf> {
     vec![files::config_dir()]
 }
 
-/// The list as the mod draws it: every item with its text cut into plain parts and links, open ones first in file
-/// order, and whether an undo is waiting.
-pub fn view(_args: &Value, doc: &dyn Fn(&str) -> Value) -> Value {
-    let inbox = doc("inbox");
-    let inbox = if inbox.is_null() { files::load(&files::cache().join("inbox.json")).unwrap_or(Value::Null) } else { inbox };
-    model(&todo_path(), &files::config(), &inbox)
+/// The tabs: the list in todo.md, a group's tasks (`group:<id>`), and the items and tasks ignored.
+pub const TAB_TODO: &str = "todo";
+pub const TAB_ARCHIVED: &str = "archived";
+/// How the tabs read.
+const LABEL_ARCHIVED: &str = "Archived";
+/// The tabs' kinds.
+const KIND_TODO: &str = "todo";
+const KIND_GROUP: &str = "group";
+const KIND_ARCHIVED: &str = "archived";
+
+/// The view for `{tab?: "todo" | "group:<id>" | "archived"}`: the list (no tab, or `todo`), a to-do group's tasks, or
+/// what was ignored; each with the tabs and their counts.
+pub fn view(args: &Value, doc: &dyn Fn(&str) -> Value) -> Value {
+    let pick = |name: &str| {
+        let value = doc(name);
+        if value.is_null() { files::load(&files::cache().join(format!("{name}.json"))).unwrap_or(Value::Null) } else { value }
+    };
+    let (inbox, groups) = (pick("inbox"), pick("groups"));
+    let listed = cockpit_core::groups::load();
+    let ignored = ignored::load();
+    let path = todo_path();
+    let tab = args["tab"].as_str().unwrap_or(TAB_TODO);
+    let mut out = match tab {
+        TAB_ARCHIVED => archived(&ignored),
+        _ => match cockpit_core::groups::id_of(tab).and_then(|id| listed.iter().find(|g| g.id == id && g.todo.is_some())) {
+            Some(group) => group_view(group, &groups, &ignored),
+            None => model(&path, &files::config(), &inbox, &ignored),
+        },
+    };
+    if out["tab"].is_null() {
+        out["tab"] = json!(TAB_TODO);
+    }
+    out["tabs"] = Value::Array(tabs(&path, &groups, &listed, &ignored));
+    out
 }
 
-pub fn model(path: &Path, config: &Value, inbox: &Value) -> Value {
+/// The keys of the ignored entries of one kind.
+fn ignored_keys(ignored: &[Value], kind: &str) -> HashSet<String> {
+    ignored::keys(ignored, kind).into_iter().collect()
+}
+
+pub fn model(path: &Path, config: &Value, inbox: &Value, ignored: &[Value]) -> Value {
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let tokens = links::token_pattern(&links::team_keys(config, inbox));
+    let hidden = ignored_keys(ignored, ignored::KIND_TODO);
     let items: Vec<Value> = Doc::parse(&text)
         .items()
         .into_iter()
-        .map(|item| {
+        .filter_map(|item| {
             let undated = doc::undated(&item.text);
+            let hide = ignored::todo_entry(undated);
+            if hide["key"].as_str().is_some_and(|k| hidden.contains(k)) {
+                return None;
+            }
             let done_on = item.text.get(undated.len()..).and_then(|rest| rest.trim().strip_prefix("(done ")).and_then(|d| d.strip_suffix(')'));
             let parts: Vec<Value> = links::split(&item.text, &tokens)
                 .into_iter()
@@ -41,7 +82,8 @@ pub fn model(path: &Path, config: &Value, inbox: &Value) -> Value {
                     json!({"text": part, "token": is_token, "url": url, "label": if is_token { Value::from(label) } else { Value::Null }})
                 })
                 .collect();
-            json!({"key": item.text, "line": item.line, "done": item.done, "text": item.text, "undated": undated, "done_on": done_on, "parts": parts})
+            Some(json!({"key": item.text, "line": item.line, "done": item.done, "text": item.text, "undated": undated, "done_on": done_on, "parts": parts,
+                "hide": hide}))
         })
         .collect();
     let open = items.iter().filter(|i| i["done"] == false).count();
@@ -52,6 +94,57 @@ pub fn model(path: &Path, config: &Value, inbox: &Value) -> Value {
         "done": items.len() - open,
         "can_undo": can_undo(path),
     })
+}
+
+/// A to-do group's part of the `groups` document, its ignored tasks left out and each other one with the entry that
+/// hides it, and the sections a move into needs a confirm.
+pub fn group_view(group: &Listed, groups: &Value, ignored: &[Value]) -> Value {
+    let mut doc = if groups[&group.id].is_object() { groups[&group.id].clone() } else { json!({"name": group.name}) };
+    let hidden = ignored_keys(ignored, ignored::KIND_TASK);
+    let tasks: Vec<Value> = doc["tasks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|task| {
+            let hide = ignored::task_entry(&group.id, &group.name, task);
+            if hide["key"].as_str().is_some_and(|k| hidden.contains(k)) {
+                return None;
+            }
+            let mut task = task.clone();
+            task["hide"] = hide;
+            Some(task)
+        })
+        .collect();
+    doc["tasks"] = Value::Array(tasks);
+    json!({"tab": cockpit_core::groups::source(&group.id), "group": doc, "confirm": confirm_of(group.todo.as_ref().unwrap_or(&Value::Null)),
+        "name": group.name})
+}
+
+/// What was ignored of the list and of the groups' tasks, to restore.
+pub fn archived(ignored: &[Value]) -> Value {
+    let hidden: Vec<Value> = ignored.iter().filter(|e| [ignored::KIND_TODO, ignored::KIND_TASK].contains(&ignored::kind_of(e))).cloned().collect();
+    json!({"tab": TAB_ARCHIVED, "hidden": hidden})
+}
+
+/// The tabs with their counts: the list's open items, each to-do group's open tasks (with its guarded sections), and
+/// the ignored items and tasks; the ignored ones counted nowhere else.
+pub fn tabs(path: &Path, groups: &Value, listed: &[Listed], ignored: &[Value]) -> Vec<Value> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let hidden = ignored_keys(ignored, ignored::KIND_TODO);
+    let open = Doc::parse(&text)
+        .items()
+        .iter()
+        .filter(|i| !i.done && !ignored::todo_entry(doc::undated(&i.text))["key"].as_str().is_some_and(|k| hidden.contains(k)))
+        .count();
+    let mut out = vec![json!({"id": TAB_TODO, "label": ignored::TODO_LABEL, "kind": KIND_TODO, "count": open})];
+    for group in listed.iter().filter(|g| g.todo.is_some()) {
+        let view = group_view(group, groups, ignored);
+        let open = view["group"]["tasks"].as_array().map_or(0, |t| t.iter().filter(|t| t["done"] != true).count());
+        out.push(json!({"id": cockpit_core::groups::source(&group.id), "label": group.name, "kind": KIND_GROUP, "count": open, "confirm": view["confirm"]}));
+    }
+    let count = archived(ignored)["hidden"].as_array().map_or(0, Vec::len);
+    out.push(json!({"id": TAB_ARCHIVED, "label": LABEL_ARCHIVED, "kind": KIND_ARCHIVED, "count": count}));
+    out
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -218,14 +311,14 @@ mod tests {
         run("add", json!(["write docs"]));
         run("toggle", json!([["ship ENG-12"]]));
         let config = json!({"tickets": {"keys": ["ENG"], "urlTemplate": "https://t.io/{id}"}});
-        let view = model(&path, &config, &Value::Null);
+        let view = model(&path, &config, &Value::Null, &[]);
         assert_eq!((view["open"].as_u64(), view["done"].as_u64()), (Some(1), Some(1)));
         let done = &view["items"][1];
         assert_eq!((done["undated"].as_str(), done["done_on"].as_str()), (Some("ship ENG-12"), Some("2026-11-02")));
         assert_eq!(done["parts"][1]["url"], "https://t.io/ENG-12");
         assert_eq!(view["can_undo"], true);
         assert_eq!(run("undo", json!([])), "undone");
-        assert_eq!(model(&path, &config, &Value::Null)["done"], 0);
+        assert_eq!(model(&path, &config, &Value::Null, &[])["done"], 0);
         run("add", json!(["third"]));
         run("move", json!(["third", 1]));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "# To-do\n\n- [ ] write docs\n- [ ] third\n- [ ] ship ENG-12\n");
@@ -238,5 +331,56 @@ mod tests {
         std::fs::write(&path, "# To-do\n\n- [ ] by hand\n").unwrap();
         assert_eq!(run("undo", json!([])), "the list changed since: nothing to undo");
         assert!(act_on(&path, "open_link", &[], "x").is_none());
+    }
+
+    fn listed() -> Vec<Listed> {
+        cockpit_core::groups::listed(&json!({"groups": [
+            {"id": "acme", "name": "Acme", "todo": {"command": ["x"], "confirmSections": ["Doing"]}},
+            {"id": "code", "name": "Code", "code": {"command": ["y"]}},
+            {"id": "beta", "name": "Beta", "todo": {"command": ["z"]}}
+        ]}))
+    }
+
+    fn groups() -> Value {
+        json!({"acme": {"name": "Acme", "projects": [], "tasks": [{"key": "t1", "text": "Write", "done": false, "group": "acme"},
+            {"key": "t2", "text": "Ship", "done": false, "group": "acme"}, {"key": "t3", "text": "Old", "done": true, "group": "acme"}]}})
+    }
+
+    #[test]
+    fn ignored_items_and_tasks_leave_their_lists_and_wait_under_archived() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("todo.md");
+        std::fs::write(&path, "# To-do\n\n- [ ] call the bank\n- [ ] write docs\n- [x] old (done 2026-11-02)\n").unwrap();
+        let ignored = vec![
+            ignored::todo_entry("call the bank"),
+            ignored::task_entry("acme", "Acme", &json!({"key": "t2", "text": "Ship"})),
+            json!({"kind": "pr", "key": "https://github.com/acme/api/pull/1"}),
+        ];
+        let view = model(&path, &Value::Null, &Value::Null, &ignored);
+        let texts: Vec<&str> = view["items"].as_array().unwrap().iter().map(|i| i["undated"].as_str().unwrap()).collect();
+        assert_eq!(texts, ["write docs", "old"]);
+        assert_eq!(view["items"][0]["hide"], ignored::todo_entry("write docs"));
+        assert_eq!(view["open"], 1);
+
+        let acme = &listed()[0];
+        let group = group_view(acme, &groups(), &ignored);
+        assert_eq!((group["tab"].as_str(), group["name"].as_str(), &group["confirm"]), (Some("group:acme"), Some("Acme"), &json!(["Doing"])));
+        let keys: Vec<&str> = group["group"]["tasks"].as_array().unwrap().iter().map(|t| t["key"].as_str().unwrap()).collect();
+        assert_eq!(keys, ["t1", "t3"]);
+        assert_eq!(group["group"]["tasks"][0]["hide"]["key"], "task:acme:t1");
+        let beta = group_view(&listed()[2], &groups(), &ignored);
+        assert_eq!((beta["group"]["name"].as_str(), &beta["group"]["tasks"], &beta["confirm"]), (Some("Beta"), &json!([]), &json!(["Ready for Claude"])));
+
+        let hidden = archived(&ignored);
+        assert_eq!(hidden["hidden"].as_array().unwrap().iter().map(|e| e["key"].as_str().unwrap()).collect::<Vec<_>>(), ["todo:call the bank", "task:acme:t2"]);
+
+        let tabs = tabs(&path, &groups(), &listed(), &ignored);
+        let seen: Vec<(&str, &str, &str, u64)> =
+            tabs.iter().map(|t| (t["id"].as_str().unwrap(), t["label"].as_str().unwrap(), t["kind"].as_str().unwrap(), t["count"].as_u64().unwrap())).collect();
+        assert_eq!(
+            seen,
+            [("todo", "To-do", "todo", 1), ("group:acme", "Acme", "group", 1), ("group:beta", "Beta", "group", 0), ("archived", "Archived", "archived", 2)]
+        );
+        assert_eq!(tabs[1]["confirm"], json!(["Doing"]));
     }
 }
