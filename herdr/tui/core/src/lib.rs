@@ -22,6 +22,7 @@ pub mod frontend;
 pub mod header;
 pub mod help;
 pub mod hub;
+pub mod images;
 pub mod input;
 pub mod jsonedit;
 pub mod keys;
