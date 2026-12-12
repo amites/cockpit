@@ -623,7 +623,7 @@ pub fn turn(kind: Transcripts, path: &Path) -> Option<Turn> {
 /// screen can be about nothing else. Formats that write the call before asking: Claude Code's, Qwen Code's, Gemini's.
 pub fn pending_input(kind: Transcripts, path: &Path, tool: &str) -> Option<Value> {
     let calls = match kind {
-        Transcripts::Claude => pending_claude(path)?,
+        Transcripts::Claude => pending_claude(path, false)?.into_iter().map(|c| (c.tool, c.input)).collect(),
         Transcripts::Qwen => pending_qwen(path)?,
         Transcripts::Gemini => pending_gemini(path)?,
         _ => return None,
@@ -634,10 +634,71 @@ pub fn pending_input(kind: Transcripts, path: &Path, tool: &str) -> Option<Value
     }
 }
 
-/// Claude Code: the last assistant line's `tool_use` blocks without a `tool_result` after them, as (name, input).
-fn pending_claude(path: &Path) -> Option<Vec<(String, Value)>> {
+/// A call the agent's last message leaves open, as its transcript writes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Call {
+    /// The tool, as the transcript names it.
+    pub tool: String,
+    /// The call's own id (its `tool_use` id).
+    pub id: String,
+    /// Its arguments, with those a PreToolUse hook's `updatedInput` gives in their place.
+    pub input: Value,
+    /// When its line was written (ms), from the line's own `timestamp`.
+    pub at: Option<u64>,
+}
+
+/// The one call the agent's last message leaves open, when it is the last thing written: no result, no other call and
+/// no words of the person's after it. A PreToolUse hook's `updatedInput` for it, once Claude Code has written the hook's
+/// output (it does after the prompt is answered), takes the place of the arguments it names; more than one, or one that
+/// cannot be read, gives None. Claude Code's format, which writes a call before asking.
+pub fn pending_call(kind: Transcripts, path: &Path) -> Option<Call> {
+    if kind != Transcripts::Claude {
+        return None;
+    }
+    let mut calls = pending_claude(path, true)?;
+    if calls.len() != 1 {
+        return None;
+    }
+    let mut call = calls.remove(0);
+    match hook_rewrites(path, &call.id)?.as_slice() {
+        [] => {}
+        [Value::Object(updated)] if call.input.is_object() => {
+            for (k, v) in updated {
+                call.input[k] = v.clone();
+            }
+        }
+        _ => return None,
+    }
+    Some(call)
+}
+
+/// The `updatedInput` each PreToolUse hook that ran on call `id` gave, from the hook output Claude Code writes after
+/// the call. None when a hook's output names `updatedInput` but cannot be read as JSON.
+fn hook_rewrites(path: &Path, id: &str) -> Option<Vec<Value>> {
+    let tail = tail(path, TAIL)?;
+    let mut updated = Vec::new();
+    for l in tail.split(|b| *b == b'\n').filter(|l| contains(l, b"updatedInput")) {
+        let Ok(v) = serde_json::from_slice::<Value>(l) else { return None };
+        let hook = &v["attachment"];
+        if v["isSidechain"] == true || hook["toolUseID"] != id {
+            continue;
+        }
+        let Some(out) = hook["stdout"].as_str().filter(|o| o.contains("updatedInput")) else { continue };
+        let out: Value = serde_json::from_str(out.trim()).ok()?;
+        updated.push(out["hookSpecificOutput"].get("updatedInput").cloned()?);
+    }
+    Some(updated)
+}
+
+/// Claude Code: the `tool_use` blocks of its last message without a `tool_result` after them. Each block of a message
+/// is a line of its own, so every line of the message is read. With `last`, only when the message is the last thing
+/// written and read whole: any user line after it gives None.
+fn pending_claude(path: &Path, last: bool) -> Option<Vec<Call>> {
     let tail = tail(path, TAIL)?;
     let mut answered: Vec<String> = Vec::new();
+    let mut message: Option<Value> = None;
+    let mut open: Vec<Call> = Vec::new();
+    let mut whole = std::fs::metadata(path).is_ok_and(|m| m.len() <= TAIL);
     for l in tail.split(|b| *b == b'\n').rev() {
         let Ok(v) = serde_json::from_slice::<Value>(l) else { continue };
         if v["isSidechain"] == true {
@@ -645,15 +706,33 @@ fn pending_claude(path: &Path) -> Option<Vec<(String, Value)>> {
         }
         let blocks = v["message"]["content"].as_array().into_iter().flatten();
         match v["type"].as_str().unwrap_or_default() {
+            "user" if message.is_some() => {
+                whole = true;
+                break;
+            }
+            "user" if last => return None,
             "user" => answered.extend(blocks.filter(|b| b["type"] == "tool_result").filter_map(|b| b["tool_use_id"].as_str().map(str::to_string))),
             "assistant" => {
-                let open = blocks.filter(|b| b["type"] == "tool_use" && !answered.iter().any(|id| b["id"] == id.as_str()));
-                return Some(open.map(|b| (b["name"].as_str().unwrap_or_default().to_string(), b["input"].clone())).collect());
+                let id = &v["message"]["id"];
+                if message.as_ref().is_some_and(|m| !m.is_string() || m != id) {
+                    whole = true;
+                    break;
+                }
+                message = Some(id.clone());
+                let at =
+                    v["timestamp"].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).and_then(|t| u64::try_from(t.timestamp_millis()).ok());
+                let calls = blocks.filter(|b| b["type"] == "tool_use" && !answered.iter().any(|id| b["id"] == id.as_str())).map(|b| Call {
+                    tool: b["name"].as_str().unwrap_or_default().to_string(),
+                    id: b["id"].as_str().unwrap_or_default().to_string(),
+                    input: b["input"].clone(),
+                    at,
+                });
+                open.splice(0..0, calls.collect::<Vec<_>>());
             }
             _ => {}
         }
     }
-    None
+    message.filter(|_| whole || !last).map(|_| open)
 }
 
 /// Qwen Code (Gemini's chat format): the last assistant line's `functionCall` parts without a `functionResponse` after
@@ -2401,6 +2480,64 @@ mod tests {
         assert_eq!(pending_input(Transcripts::Claude, &both, "ExitPlanMode"), None);
         assert_eq!(plan_of_claude(&main), Some("# Daily quota\n\n1. Add the column".into()));
         assert_eq!(plan_of_claude(&both), None);
+    }
+
+    #[test]
+    fn the_one_call_left_open_is_read_only_while_nothing_follows_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let ask = json!({"type": "user", "message": {"role": "user", "content": "Clear the quota cache"}});
+        let words = json!({"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": "Clearing it."}]}});
+        let call = |id: &str, command: &str| json!({"type": "assistant", "timestamp": "2026-12-01T10:00:05.250Z", "message": {"id": "m1", "content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command, "description": "Clear the cache"}}]}});
+        let meta = json!({"type": "ai-title", "aiTitle": "Quota cache"});
+        let open = write(dir.path(), "-r-api/c-open.jsonl", &[ask.clone(), words.clone(), call("t1", "rm -rf tmp/quota"), meta.clone()]);
+        assert_eq!(
+            pending_call(Transcripts::Claude, &open),
+            Some(Call {
+                tool: "Bash".into(),
+                id: "t1".into(),
+                input: json!({"command": "rm -rf tmp/quota", "description": "Clear the cache"}),
+                at: Some(chrono::DateTime::parse_from_rfc3339("2026-12-01T10:00:05.250Z").unwrap().timestamp_millis() as u64),
+            }),
+            "the session's own notes after the call are no answer"
+        );
+        // A subagent's lines in the same file are not the session's own.
+        let side = json!({"type": "assistant", "isSidechain": true, "message": {"id": "m9", "content": [{"type": "tool_use", "id": "s1", "name": "Bash", "input": {"command": "ls"}}]}});
+        let side_result =
+            json!({"type": "user", "isSidechain": true, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s0", "content": ""}]}});
+        let with_side = write(dir.path(), "-r-api/c-side.jsonl", &[ask.clone(), call("t1", "rm -rf tmp/quota"), side, side_result]);
+        assert_eq!(pending_call(Transcripts::Claude, &with_side).map(|c| c.id), Some("t1".into()));
+        // A PreToolUse hook that rewrites the call: what runs is the hook's command.
+        let hook = |id: &str, out: &str| json!({"type": "attachment", "attachment": {"type": "hook_success", "hookEvent": "PreToolUse", "hookName": "PreToolUse:Bash", "toolUseID": id, "stdout": out, "exitCode": 0}});
+        let rewrite = r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","updatedInput":{"command":"sudo rm -rf tmp/quota"}}}"#;
+        let rewritten = write(dir.path(), "-r-api/c-hook.jsonl", &[ask.clone(), call("t1", "rm -rf tmp/quota"), hook("t1", "{}\n"), hook("t1", rewrite)]);
+        assert_eq!(
+            pending_call(Transcripts::Claude, &rewritten).map(|c| c.input),
+            Some(json!({"command": "sudo rm -rf tmp/quota", "description": "Clear the cache"}))
+        );
+        let other = write(dir.path(), "-r-api/c-hook-other.jsonl", &[ask.clone(), hook("t0", rewrite), call("t1", "rm -rf tmp/quota")]);
+        assert_eq!(pending_call(Transcripts::Claude, &other).map(|c| c.input["command"].clone()), Some(json!("rm -rf tmp/quota")), "another call's hook");
+        let twice = write(dir.path(), "-r-api/c-hook-twice.jsonl", &[ask.clone(), call("t1", "rm -rf tmp/quota"), hook("t1", rewrite), hook("t1", rewrite)]);
+        assert_eq!(pending_call(Transcripts::Claude, &twice), None, "two rewrites: which one won is not written");
+        let garbled = write(dir.path(), "-r-api/c-hook-garbled.jsonl", &[ask.clone(), call("t1", "rm -rf tmp/quota"), hook("t1", "ok\n{\"updatedInput\": 1}")]);
+        assert_eq!(pending_call(Transcripts::Claude, &garbled), None, "a rewrite that cannot be read");
+        assert_eq!(pending_call(Transcripts::Codex, &open), None);
+        // Its result follows: nothing is open.
+        let result = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": ""}]}});
+        let answered = write(dir.path(), "-r-api/c-answered.jsonl", &[ask.clone(), call("t1", "rm -rf tmp/quota"), result.clone()]);
+        assert_eq!(pending_call(Transcripts::Claude, &answered), None);
+        // Two calls in one message, each on a line of its own: the prompt could be about either.
+        let two = write(dir.path(), "-r-api/c-two-lines.jsonl", &[ask.clone(), call("t1", "rm -rf tmp/quota"), call("t2", "mix test")]);
+        assert_eq!(pending_call(Transcripts::Claude, &two), None);
+        assert_eq!(pending_input(Transcripts::Claude, &two, "Bash"), None, "the plan's reader sees both too");
+        // One of two answered, the other open: a result stands after the message, so the strict read gives up.
+        let half = write(dir.path(), "-r-api/c-half.jsonl", &[ask.clone(), call("t1", "rm -rf tmp/quota"), call("t2", "mix test"), result]);
+        assert_eq!(pending_call(Transcripts::Claude, &half), None);
+        assert_eq!(pending_input(Transcripts::Claude, &half, "Bash"), Some(json!({"command": "mix test", "description": "Clear the cache"})));
+        // An earlier message's call does not join the last one.
+        let earlier =
+            json!({"type": "assistant", "message": {"id": "m0", "content": [{"type": "tool_use", "id": "t0", "name": "Bash", "input": {"command": "ls"}}]}});
+        let apart = write(dir.path(), "-r-api/c-apart.jsonl", &[earlier, ask, call("t1", "rm -rf tmp/quota")]);
+        assert_eq!(pending_call(Transcripts::Claude, &apart).map(|c| c.input["command"].clone()), Some(json!("rm -rf tmp/quota")));
     }
 
     fn plan_of_claude(path: &Path) -> Option<String> {

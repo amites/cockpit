@@ -12,6 +12,7 @@ publish.workspace = true
 cockpit-core.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
+unicode-width.workspace = true
 regex.workspace = true
 libc = "0.2"
 
