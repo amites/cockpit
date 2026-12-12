@@ -10,7 +10,8 @@ import * as hub from "./hub.js";
 import { keyed, take } from "./person.js";
 import { sharing } from "./feed.js";
 import { runCommand, openNew, hint, settle, settlePanel } from "./commands.js";
-import { syncBrowser, releaseBrowser } from "./browser.js";
+import { syncBrowser, releaseBrowser, waitingIn, letIn, WAITING_TIP } from "./browser.js";
+import { noteAct } from "./waiting.js";
 import { tokens, TEXT, Icon, Spinner, dur, openMenu, viewport, AgentLogo } from "./ui.js";
 import { agentStatus } from "./fleet.js";
 
@@ -444,8 +445,12 @@ export default class ChatTop {
         .tooltip(tooltip)
         .on_click(onClick)
         .child(Icon(icon, { size: 15 }));
+    // A browser waiting in the tab in front (a session the chat reads, whose row may draw no mark) gets its globe here.
+    const waiting = waitingIn(focused()?.tab);
     return h_flex()
       .id("chat-top")
+      // A click on the bar is the person's: the focus change it brings is never given back.
+      .on_mouse_down("left", () => noteAct())
       .w_full()
       .h(BAR_H)
       .pl(lightsRoom())
@@ -474,6 +479,15 @@ export default class ChatTop {
                   }),
                   // The agent's own terminal, shown by its provider's logo rather than a generic terminal glyph.
                   this.terminalButton(k),
+                  ...(waiting
+                    ? [
+                        button("chat-browser-waiting", "globe", WAITING_TIP, (_e, cx) => {
+                          letIn(waiting);
+                          syncBrowser();
+                          cx.notify();
+                        }),
+                      ]
+                    : []),
                 ]),
               )
               // Without a system title bar outside macOS, the layout draws the window's controls itself.

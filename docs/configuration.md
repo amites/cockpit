@@ -77,6 +77,7 @@ itself and need no `tools`.
 | `e2eBrowser` | `terminal-browser` | Where an agent runs E2E tests: beside it, or Claude in Chrome. |
 | `browserIdleMinutes` | `60` | A browser whose space stayed out of view this long closes, and a Chromium tab out of view this long sleeps; `0` keeps them. |
 | `sideBrowser` | `terminal-browser` | The browser beside an agent: terminal-browser in a pane, or `chromium`, cockpit's own window docked in the Herdr app on macOS (see [browser.md](browser.md)). |
+| `browserTakesFocus` | `false` | A terminal-browser an agent opens takes the focus and the side panel as soon as it appears, even in a tab you are not on. Off, it waits behind a globe on its session's sidebar row, the focus its split took goes back to where you were, and the panel opens on it once you go to that session or click the globe. |
 | `links.open` | `browser` | Where a Cmd-click (Ctrl-click) on a web link in a Herdr app terminal opens it: `browser`, your own, or `side`, the side browser beside that terminal. |
 | `links.fromBranch` | `false` | An agent's ticket, PR and CI also come from its branch name and the pull requests on it; off, only what its conversation cites or creates counts, everywhere cockpit shows them. |
 | `browser` | `{dock: true, profileScope: "shared", popups: "tab", downloads: ""}` | The Chromium side browser: docked or a window of its own, the profile a worktree starts with (`shared`, `repo`, `worktree`), pop-ups as tabs or blocked, and the downloads folder (yours when empty). |
