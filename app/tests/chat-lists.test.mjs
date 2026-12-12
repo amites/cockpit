@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { shiftEnter, nestEdit } from "../mods/cockpit/chat-lists.js";
+import { shiftEnter, nestEdit, newLineAt } from "../mods/cockpit/chat-lists.js";
 
 /** Applies an edit to the text, as the box does, and returns the text and the cursor's place in it. */
 function apply(text, edit) {
@@ -85,4 +85,16 @@ test("pasted CRLF lines still read as list items", () => {
   const empty = "1. a\r\n2. \r\n";
   assert.deepEqual(apply(empty, shiftEnter(empty, empty.length)), { text: "1. a\r\n", cursor: 6 });
   assert.deepEqual(type("1. a\r\n2. b", 6, "  "), { text: "1. a\r\n  1. b", cursor: 8 });
+});
+
+test("a new line typed is told apart from other changes", () => {
+  assert.equal(newLineAt("- a", "- a\n", 4), true);
+  assert.equal(newLineAt("- a", "- a\n- ", 6), false);
+  assert.equal(newLineAt("- ab", "- a\nb", 4), true);
+  assert.equal(newLineAt("- a", "- a  ", 5), false);
+});
+
+test("a ⇧⏎ continued twice (submit, then the change) adds one marker", () => {
+  const first = apply("- a\n", shiftEnter("- a\n", 4));
+  assert.equal(shiftEnter(first.text, first.cursor), null);
 });
