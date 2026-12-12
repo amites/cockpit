@@ -461,8 +461,8 @@ fn covered(full: &str, lines: &[String], width: Option<usize>) -> Option<Cover> 
 }
 
 /// Where in `full` the screen line above `below` ends, `below` starting at `start`: before the text's own line break,
-/// or before the single space a wrap at a word leaves out, or at `start` when the wrap falls inside a word. None when
-/// the screen could not have broken the line there.
+/// or before the single space a wrap at a word leaves out, or at `start` when the wrap falls inside a word; a wrap only
+/// where the wrap width is known. None when the screen could not have broken the line there.
 fn wrapped(full: &[char], start: usize, above: &[char], below: &[char], width: Option<usize>) -> Option<usize> {
     let before = *full.get(start.checked_sub(1)?)?;
     if before == '\n' {
@@ -478,7 +478,8 @@ fn wrapped(full: &[char], start: usize, above: &[char], below: &[char], width: O
             return None;
         }
         let word: Vec<char> = below.iter().take_while(|c| **c != ' ').copied().collect();
-        return width.is_none_or(|w| drawn(above) + 1 + drawn(&word) > w).then_some(start - 1);
+        // With no width to measure against, a break at a space could as well be the command's own: never a wrap then.
+        return width.is_some_and(|w| drawn(above) + 1 + drawn(&word) > w).then_some(start - 1);
     }
     (width == Some(drawn(above))).then_some(start)
 }
@@ -1203,6 +1204,10 @@ bash -n deploy/quota.sh && echo syntax-ok && rm -rf tmp/quota-cache && sed -i ''
         assert!(lifted(&rows(&[full, rest]), Some(44), &command(path)));
         assert!(!lifted(&rows(&[full, rest]), Some(60), &command(path)), "a wider screen would not have broken it there");
         assert!(!lifted(&rows(&[full, rest]), None, &command(path)), "no width known: no break inside a word");
+        // No width known: a break at a space could be the command's own line break, which runs something else.
+        let split = ["du -sh", "tmp/quota-cache tmp/quota-locks tmp/quota-sessions"];
+        assert!(!lifted(&rows(&split), None, &command(&split.join(" "))), "no width known: no wrap at a word either");
+        assert!(lifted(&rows(&split), None, &command(&split.join("\n"))), "the command's own line break still matches");
         // A word moves down only when it does not fit after the line above.
         let words = "du -sh tmp/quota-cache tmp/quota-locks tmp/quota-sessions";
         assert!(lifted(&rows(&["du -sh tmp/quota-cache tmp/quota-locks", "tmp/quota-sessions"]), Some(44), &command(words)));
