@@ -23,6 +23,7 @@ import { showWhere } from "./projects.js";
 import { windowsWords, forAccount } from "./usage.js";
 import { Started } from "./doctor.js";
 import { ChatStart } from "./chatstart.js";
+import { shiftEnter, nestEdit } from "./chat-lists.js";
 import { modelName, pickChips, modeOf, modeChoices, unaskedModes, asksLess, nextMode } from "./picks.js";
 import { statusMark } from "./chat-top.js";
 import { hint, keyText, panelFollows } from "./commands.js";
@@ -407,6 +408,7 @@ export default class Chat {
     // Emptied, the box holds the person's words again. Each change draws the hints again, and with them the keys.
     this.input.on("change", (_e, cx) => {
       if (!this.input.value().trim()) this.typedOutside = null;
+      this.nestList();
       this.mirrorSync(cx);
       cx.notify();
     });
@@ -837,7 +839,7 @@ export default class Chat {
       this.mirror?.timer?.cancel?.();
       this.mirror = null;
       const draft = this.drafts.get(subject);
-      this.input.set_value(draft?.text ?? "");
+      this.setBox(draft?.text ?? "");
       this.files = draft?.files ?? [];
       this.reviewed = null;
       // What the subject showed last time is drawn at once, until the hub's first push for it.
@@ -995,14 +997,14 @@ export default class Chat {
     // The empty box: a window command may type in it, never start it; ⏎ leaves what it typed for a click on ↑.
     else if (c.startsWith("chat:start:type:")) {
       if (!this.row() && !this.session()) {
-        this.input.set_value(c.slice("chat:start:type:".length));
+        this.setBox(c.slice("chat:start:type:".length));
         this.typedOutside = { target: this.target ?? null, text: this.input.value() };
       }
     } else if (c.startsWith("chat:start:new:")) {
       // A start box of its own, holding what the palette had; the person's pick starts with ⏎, a bare command does not.
       const text = c.slice("chat:start:new:".length);
       this.open(BLANK, cx);
-      this.input.set_value(text);
+      this.setBox(text);
       this.input.focus();
       this.typedOutside = take(c, key) || !text.trim() ? null : { target: BLANK, text };
     } else if (c === "chat:start:send") {
@@ -1020,7 +1022,7 @@ export default class Chat {
     // Go to file's ⌘⏎: a mention added to what the box holds, never sent.
     else if (c.startsWith("chat:insert:")) {
       const was = this.input.value();
-      this.input.set_value(`${was}${was && !/\s$/.test(was) ? " " : ""}${c.slice("chat:insert:".length)}`);
+      this.setBox(`${was}${was && !/\s$/.test(was) ? " " : ""}${c.slice("chat:insert:".length)}`);
       this.input.focus();
     }
     cx.notify();
@@ -1218,7 +1220,7 @@ export default class Chat {
 
   /** Puts a next step in the box, focused for the person to edit and send: nothing is sent from here. */
   fillNext(prompt, cx) {
-    this.input.set_value(prompt);
+    this.setBox(prompt);
     this.input.focus();
     cx.notify();
     return true;
@@ -1361,12 +1363,41 @@ export default class Chat {
     return out;
   }
 
-  /** The box's own submit: ⏎ sends what is typed without the new line the box just put in; ⇧⏎ is a new line. */
+  /** Puts `text` in the box from here rather than from the keyboard: the list edits read the next change against it. */
+  setBox(text) {
+    this.input.set_value(text);
+    this.listText = this.input.value();
+  }
+
+  /** Applies a list edit (chat-lists.js) as a small replace, so undo keeps its steps, and remembers the text it left. */
+  listEdit(edit) {
+    if (!edit) return;
+    this.input.set_selected_range({ start: edit.from, end: edit.to });
+    this.input.replace(edit.insert);
+    this.input.set_selected_range({ start: edit.cursor, end: edit.cursor });
+    this.listText = this.input.value();
+  }
+
+  /** After a change: a list line the person just nested or lifted by typing spaces gets its marker to match. */
+  nestList() {
+    if (!this.multiLine) return;
+    const text = this.input.value();
+    const before = this.listText ?? "";
+    this.listText = text;
+    const at = this.input.selected_range?.()?.end;
+    if (at !== undefined) this.listEdit(nestEdit(before, text, at));
+  }
+
+  /** The box's own submit: ⏎ sends what is typed without the new line the box just put in; ⇧⏎ continues a list or is a new line. */
   submitted(e, cx) {
-    if (e?.shift) return;
+    if (e?.shift) {
+      const at = this.multiLine ? this.input.selected_range?.()?.end : undefined;
+      if (at !== undefined) this.listEdit(shiftEnter(this.input.value(), at));
+      return;
+    }
     if (this.multiLine) {
       const typed = this.input.value();
-      if (typed.endsWith("\n")) this.input.set_value(typed.slice(0, -1));
+      if (typed.endsWith("\n")) this.setBox(typed.slice(0, -1));
       if (!this.input.value().trim() && !this.files.length) return;
     }
     this.send(cx, "key");
@@ -1503,7 +1534,7 @@ export default class Chat {
 
   /** Puts a command or a file in the box, ready for the rest of the sentence. */
   complete(put, cx) {
-    this.input.set_value(put);
+    this.setBox(put);
     this.input.focus();
     cx.notify();
   }
@@ -1901,7 +1932,7 @@ export default class Chat {
   /** What was sent leaves the box it went from: the one in front if unchanged, else that subject's saved draft. */
   forget(subject, typed) {
     if (subject === this.target) {
-      if (this.input.value().trim() === typed) this.input.set_value("");
+      if (this.input.value().trim() === typed) this.setBox("");
     } else if (this.drafts.get(subject)?.text?.trim() === typed) this.drafts.delete(subject);
   }
 
@@ -1917,13 +1948,13 @@ export default class Chat {
 
   /** What the box held before an edit, back in it. */
   restoreDraft(draft) {
-    this.input.set_value(draft?.text ?? "");
+    this.setBox(draft?.text ?? "");
     this.files = draft?.files ?? [];
   }
 
   clearBox() {
     this.typedOutside = null;
-    this.input.set_value("");
+    this.setBox("");
     this.files = [];
     this.drafts.delete(this.target);
   }
@@ -2560,7 +2591,7 @@ export default class Chat {
           action(`queued-edit-${q.id}`, "pencil", "Edit it in the box", () => {
             const held = this.edits.get(this.target);
             this.edits.set(this.target, { id: q.id, draft: held ? held.draft : { text: this.input.value(), files: this.files } });
-            this.input.set_value(q.text);
+            this.setBox(q.text);
             this.files = [];
             this.input.focus();
           }),
