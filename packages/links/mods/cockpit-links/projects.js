@@ -10,16 +10,29 @@ export const WHERE = "cockpit.panel.where";
 /** Git reads that write nothing under .git (no index refresh or lock, no fsmonitor cookie). */
 export const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 
-/** `chat.projectPanels` as last read, and when: cockpit's Files and Changes stand in for Herdr's unless it is false. */
-let panels = { on: true, at: 0 };
+/**
+ * `chat.projectPanels` and `chat.markdownBox` as last read, and when: cockpit's Files and Changes stand in for Herdr's
+ * unless the first is false, and the chat's box colors Markdown only once the second is true.
+ */
+let panels = { on: true, markdown: false, at: 0 };
 
-/** Whether cockpit's Files and Changes show: read from the config again at most every 10 s, true until it says no. */
-export function projectPanels() {
+/** The chat settings, read from the config again at most every 10 s. */
+function chatSettings() {
   if (Date.now() - panels.at > 10_000) {
     panels.at = Date.now();
     readPanels().catch(() => {});
   }
-  return panels.on;
+  return panels;
+}
+
+/** Whether cockpit's Files and Changes show: true until the config says no. */
+export function projectPanels() {
+  return chatSettings().on;
+}
+
+/** Whether the chat's box is Herdr's Editor coloring Markdown: false until the config says yes. */
+export function markdownBox() {
+  return chatSettings().markdown;
 }
 
 async function readPanels() {
@@ -27,7 +40,7 @@ async function readPanels() {
   for (const path of [cache && `${cache}/config.json`, home && `${home}/.config/cockpit/config.json`].filter(Boolean)) {
     try {
       const config = JSON.parse((await readTextFile(path)) ?? "null");
-      if (config) return void (panels = { on: config.chat?.projectPanels !== false, at: panels.at });
+      if (config) return void (panels = { on: config.chat?.projectPanels !== false, markdown: config.chat?.markdownBox === true, at: panels.at });
     } catch {}
   }
 }

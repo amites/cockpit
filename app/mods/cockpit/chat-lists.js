@@ -39,6 +39,11 @@ export function shiftEnter(text, cursor) {
   return { from: cursor, to: cursor, insert: next.next, cursor: cursor + next.next.length };
 }
 
+/** Whether the change from `before` to `after` was one new line typed, the cursor `at` just after it. */
+export function newLineAt(before, after, at) {
+  return after.length === before.length + 1 && after[at - 1] === NEWLINE && after.slice(0, at - 1) + after.slice(at) === before;
+}
+
 /**
  * What a change of the box does to the list line the cursor is on, from the text before and after it. Only one or two
  * spaces typed or deleted count; anything else (a paste, a send, an undo) is left alone. Nesting a numbered item
