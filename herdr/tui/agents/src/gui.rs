@@ -463,13 +463,15 @@ fn plan_of(live: &Live, facts: &Value) -> Option<(String, String)> {
     Some((plan, session))
 }
 
-/// How long before its wait began a transcript may have been written last for its open call to be the one the screen
-/// asks about, in ms: a hook that asks for confirmation runs between the call and its prompt.
-const FRESH_MS: u64 = 60_000;
+/// How long before its wait began the open call may have been written for the screen's prompt to be about it, in ms.
+/// Between the two run the call's PreToolUse hooks (in measured sessions 0.66s at the 99th percentile, 5.1s at the
+/// 99.9th, 18s at most) and the poll that sees the agent blocked. A call open longer than that is one running in the
+/// foreground, or one asked about before: its prompt stays cut.
+const FRESH_MS: u64 = 15_000;
 
 /// Shows in full a cut permission quoting a command taller than the screen, from the call its transcript leaves open
-/// (`prompt::Question::with_command`), its agent's table naming the tool and its arguments. Only when that transcript
-/// was written for this wait, which began at `since` (ms), or at most FRESH_MS before it.
+/// (`prompt::Question::with_command`), its agent's table naming the tool and its arguments. Only when that call was
+/// written for this wait, which began at `since` (ms): at or before it, and at most FRESH_MS before it.
 fn whole_command(live: &Live, facts: &Value, since: u64, screen: &str, q: &mut Question) -> Option<()> {
     if !q.permission || !q.cut {
         return None;
@@ -477,26 +479,25 @@ fn whole_command(live: &Live, facts: &Value, since: u64, screen: &str, q: &mut Q
     let agent = cockpit_core::agent::of_program(&live.agent).or_else(|| cockpit_core::agent::of_program(&live.program))?;
     let quotes = agent.command?;
     let transcript = live.transcript.as_ref().map(PathBuf::from).or_else(|| transcript_of(live, facts, session_of(live, facts).as_deref()?))?;
-    let (tool, input, written) = open_call(transcripts_kind(Some(&agent), &transcript), &transcript)?;
-    if tool != quotes.tool || written.saturating_add(FRESH_MS) < since {
+    let call = open_call(transcripts_kind(Some(&agent), &transcript), &transcript)?;
+    let at = call.at?;
+    if call.tool != quotes.tool || at > since || at.saturating_add(FRESH_MS) < since {
         return None;
     }
-    q.with_command(screen, input[quotes.arg].as_str()?, input[quotes.about].as_str().unwrap_or_default());
+    q.with_command(screen, &call.id, call.input[quotes.arg].as_str()?, call.input[quotes.about].as_str().unwrap_or_default());
     Some(())
 }
 
-/// The call a transcript leaves open (`transcripts::pending_call`), with when the file was last written (ms): read
-/// again only once the file's size or time changes.
-fn open_call(kind: cockpit_core::transcripts::Transcripts, path: &std::path::Path) -> Option<(String, Value, u64)> {
-    type Held = HashMap<PathBuf, ((u64, std::time::SystemTime), Option<(String, Value)>)>;
+/// The call a transcript leaves open (`transcripts::pending_call`): read again only once the file's size or time
+/// changes.
+fn open_call(kind: cockpit_core::transcripts::Transcripts, path: &std::path::Path) -> Option<cockpit_core::transcripts::Call> {
+    type Held = HashMap<PathBuf, ((u64, std::time::SystemTime), Option<cockpit_core::transcripts::Call>)>;
     static HELD: Mutex<Option<Held>> = Mutex::new(None);
     let meta = std::fs::metadata(path).ok()?;
-    let modified = meta.modified().ok()?;
-    let written = u64::try_from(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis()).ok()?;
-    let stamp = (meta.len(), modified);
+    let stamp = (meta.len(), meta.modified().ok()?);
     let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
     let held = held.get_or_insert_with(HashMap::new);
-    let call = match held.get(path) {
+    match held.get(path) {
         Some((at, call)) if *at == stamp => call.clone(),
         _ => {
             let call = cockpit_core::transcripts::pending_call(kind, path);
@@ -506,8 +507,7 @@ fn open_call(kind: cockpit_core::transcripts::Transcripts, path: &std::path::Pat
             held.insert(path.to_path_buf(), (stamp, call.clone()));
             call
         }
-    };
-    call.map(|(tool, input)| (tool, input, written))
+    }
 }
 
 /// The argument of the tool `agent` asks through before it carries a plan out, when `tool` is that one.
@@ -2326,23 +2326,25 @@ mod tests {
     }
 
     #[test]
-    fn a_cut_command_is_shown_whole_only_from_a_transcript_written_for_this_wait() {
-        let command = "mix ecto.migrate && rm -rf tmp/quota-cache && mix test test/api/quota_test.exs";
-        let screen = " │ mix ecto.migrate && rm -rf tmp/quota-cache && mix test\n │ test/api/quota_test.exs\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n │ Hook PreToolUse:Bash requires confirmation for this command:\n │ [careful] Destructive: recursive delete (rm -r).\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel · Tab to amend\n";
+    fn a_cut_command_is_shown_whole_only_from_the_call_written_for_this_wait() {
+        let tail =
+            "mix ecto.migrate --quiet\nrm -rf tmp/quota-cache tmp/quota-locks\nmix test test/api/quota_test.exs --only quota --max-failures 1\necho done";
+        let command = format!("cd apps/api\nexport MIX_ENV=test\n{tail}");
+        let screen = tail.lines().map(|l| format!(" │ {l}\n")).collect::<String>()
+            + "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n │ Hook PreToolUse:Bash requires confirmation for this command:\n │ [careful] Destructive: recursive delete (rm -r).\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel · Tab to amend\n";
         let claude = prompt::Shapes::of("claude");
         let dir = tempfile::tempdir().unwrap();
+        let now = 1_796_000_000_000u64;
+        let stamp = |ms: u64| chrono::TimeZone::timestamp_millis_opt(&chrono::Utc, ms as i64).unwrap().to_rfc3339();
         let ask = json!({"type": "user", "message": {"role": "user", "content": "Migrate and test the quota"}});
-        let call = |name: &str, id: &str| json!({"type": "assistant", "message": {"id": "m1", "content": [{"type": "tool_use", "id": id, "name": name, "input": {"command": command, "description": "Migrate, then test"}}]}});
+        let call = |name: &str, id: &str, command: &str, at: u64| json!({"type": "assistant", "timestamp": stamp(at), "message": {"id": "m1", "content": [{"type": "tool_use", "id": id, "name": name, "input": {"command": command, "description": "Migrate, then test"}}]}});
         let result = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": ""}]}});
         let lines = |n: &str, rows: &[Value]| {
             let path = dir.path().join(n);
             std::fs::write(&path, rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
             path
         };
-        let written = |path: &PathBuf| {
-            u64::try_from(std::fs::metadata(path).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()).unwrap()
-        };
-        let shown = |path: &PathBuf, since: u64| {
+        let read = |path: &PathBuf, since: u64| {
             let live = Live {
                 handle: "app:t9".into(),
                 agent: "claude".into(),
@@ -2350,23 +2352,53 @@ mod tests {
                 transcript: Some(path.display().to_string()),
                 ..Live::default()
             };
-            let mut q = prompt::read_for(screen, &claude);
+            let mut q = prompt::read_for(&screen, &claude);
             assert!(q.permission && q.cut, "{q:?}");
-            whole_command(&live, &Value::Null, since, screen, &mut q);
-            (!q.cut).then_some(q.preview)
+            whole_command(&live, &Value::Null, since, &screen, &mut q);
+            q
         };
-        let open = lines("open.jsonl", &[ask.clone(), call("Bash", "t1")]);
-        let at = written(&open);
-        let preview = shown(&open, at + 1_000).expect("written for this wait: shown whole");
-        assert!(preview.starts_with(command) && preview.contains("Migrate, then test") && preview.contains("[careful]"), "{preview}");
-        assert!(shown(&open, at + FRESH_MS).is_some(), "a hook can take its time before the prompt shows");
-        assert!(shown(&open, at + FRESH_MS + 1).is_none(), "a transcript last written before this wait: stale, still cut");
+        let shown = |path: &PathBuf, since: u64| Some(read(path, since)).filter(|q| !q.cut).map(|q| q.preview);
+        let open = lines("open.jsonl", &[ask.clone(), call("Bash", "t1", &command, now)]);
+        let preview = shown(&open, now + 1_000).expect("written for this wait: shown whole");
+        assert!(preview.starts_with(&command) && preview.contains("Migrate, then test") && preview.contains("[careful]"), "{preview}");
+        assert!(shown(&open, now).is_some(), "the prompt can show as the call is written");
+        assert!(shown(&open, now + FRESH_MS).is_some(), "a hook can take its time before the prompt shows");
+        assert!(shown(&open, now + FRESH_MS + 1).is_none(), "a call written before this wait: still cut");
+        assert!(shown(&open, now - 1).is_none(), "a call written after the wait began is not what it waits on");
+        // A foreground call open for minutes, and a fresh prompt: the prompt is not about it.
+        let long = lines("long.jsonl", &[ask.clone(), call("Bash", "t1", &command, now - 10 * 60_000)]);
+        assert!(shown(&long, now).is_none());
+        // A subagent's call in the same file, written for this wait, is not the session's own.
+        let side = |at: u64| json!({"type": "assistant", "isSidechain": true, "timestamp": stamp(at), "message": {"id": "s1", "content": [{"type": "tool_use", "id": "s1", "name": "Bash", "input": {"command": command}}]}});
+        let sided = lines("sided.jsonl", &[ask.clone(), call("Bash", "t1", &command, now - 10 * 60_000), side(now)]);
+        assert!(shown(&sided, now + 500).is_none(), "the subagent's fresh call does not stand in for the old one");
+        let beside = lines("beside.jsonl", &[ask.clone(), call("Bash", "t1", &command, now), side(now + 200)]);
+        assert!(shown(&beside, now + 500).is_some(), "the subagent's line after the call is no answer to it");
+        // Two calls left open in the last message: either could be the prompt's.
+        let two = lines("two.jsonl", &[ask.clone(), call("Bash", "t1", &command, now), call("Bash", "t2", &command, now)]);
+        assert!(shown(&two, now + 500).is_none());
         // Its result is in: the screen asks about something else.
-        let answered = lines("answered.jsonl", &[ask.clone(), call("Bash", "t1"), result]);
-        assert!(shown(&answered, written(&answered)).is_none());
+        let answered = lines("answered.jsonl", &[ask.clone(), call("Bash", "t1", &command, now), result]);
+        assert!(shown(&answered, now + 500).is_none());
         // A call of another tool quotes no command.
-        let edit = lines("edit.jsonl", &[ask, call("Edit", "t1")]);
-        assert!(shown(&edit, written(&edit)).is_none());
+        let edit = lines("edit.jsonl", &[ask.clone(), call("Edit", "t1", &command, now)]);
+        assert!(shown(&edit, now + 500).is_none());
+
+        // The card was read off call A; by the answer, call B is open, with the same end and other lines above it.
+        let card = read(&open, now + 500);
+        let other = format!("cd / && rm -rf --no-preserve-root /srv/api\n{tail}");
+        let b = lines("b.jsonl", &[ask.clone(), call("Bash", "t2", &other, now + 400)]);
+        let now_b = read(&b, now + 500);
+        assert!(!now_b.cut, "B ends as the screen shows too: {now_b:?}");
+        assert_ne!(now_b.fingerprint(1), card.fingerprint(1), "the answer to A's card is refused");
+        assert_ne!(now_b.identity(), card.identity());
+        // The same call id with another command, as a hook's rewrite or a rewritten line would give.
+        let a2 = lines("a2.jsonl", &[ask.clone(), call("Bash", "t1", &other, now)]);
+        assert_ne!(read(&a2, now + 500).fingerprint(1), card.fingerprint(1));
+        // Read again with the same call open: the same prompt, the answer goes through.
+        assert_eq!(read(&open, now + 900).fingerprint(1), card.fingerprint(1));
+        // The lift is lost by the answer (the call is answered): the cut prompt is another shape too.
+        assert_ne!(read(&answered, now + 500).fingerprint(1), card.fingerprint(1));
     }
 
     #[test]

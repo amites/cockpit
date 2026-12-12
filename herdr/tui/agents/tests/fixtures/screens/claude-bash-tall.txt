@@ -20,10 +20,10 @@
  │ bash -n deploy/quota.sh && echo syntax-ok && rm -rf tmp/quota-cache && sed -i ''
  │ 's/^QUOTA_LIMIT=100$/QUOTA_LIMIT=100\nQUOTA_WINDOW=day/' deploy/env.example .env.example &&
  │ grep -c QUOTA_WINDOW deploy/env.example .env.example
-╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  │ Hook PreToolUse:Bash requires confirmation for this command:
- │ [careful] Destructive: recursive delete (rm -r). This permanently removes files. (the destructive-command
- │ check) [settings]
+ │ [careful] Destructive: recursive delete (rm -r). This permanently removes files. (the
+ │ destructive-command check) [settings]
  settings.json to update hooks
 
  Do you want to proceed?
