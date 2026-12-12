@@ -1,5 +1,6 @@
 // Paths and links in what a conversation says, made clickable: a bare URL or file path in its words, or alone in a code
-// span, becomes a Markdown link (a path as `file://`), and the images it names are listed to be drawn under it.
+// span, becomes a Markdown link (a path as `file://`), and the images it names are listed to be drawn under it. With the
+// repository it is read against, a PR or MR reference (`#7`, `!34`, `acme/api#7`) links to its page too.
 
 const SEGMENT = String.raw`[\w.@+%~-]+`;
 // A path starts at ~, /, a drive or a UNC share; slash commands are excluded and :<line> is optional.
@@ -22,6 +23,15 @@ const IMAGE = new RegExp(String.raw`(?<![\w:/.~@%+\-])(?:${NATIVE}|(?:~|\/${SEGM
 const KEPT = /(`[^`\n]+`|\[[^\]\n]*\]\([^)\n]*\)|<[a-z][a-z0-9+.-]*:[^>\s]+>)/i;
 // Sentence punctuation after a path or a URL is not part of it.
 const TRAILING = /[.,;:!?'"]+$/;
+
+const GITHUB = "github.com";
+// A reference is a `#` or `!` and a number of 1-7 digits not led by 0 (`#000000` is a color), at the start of a line
+// or after a space or `(`, optionally led by the repository it names (`acme/api#7`, `group/sub/project!5`); letters or
+// `.5` after the digits mean it is no number.
+const REF = /(?<![^\s(])(?:([\w.-]+(?:\/[\w.-]+)+))?([#!])([1-9]\d{0,6})(?!\w|\.\d)/g;
+const SCP_REMOTE = /^(?:[^@/\s]+@)?([^:/\s]+):(?!\/\/)\/?(.+?)(?:\.git)?\/?$/;
+const URL_REMOTE = /^(?:ssh|git|https?):\/\/(?:[^@/\s]+@)?([^/\s]+)\/(.+?)(?:\.git)?\/?$/i;
+const REVIEW_PAGE = /^(.+?)\/(?:-\/)?(?:pull|merge_requests)\/\d+(?:[/?#].*)?$/;
 
 const cut = (s) => {
   const tail = TRAILING.exec(s)?.[0] ?? "";
@@ -101,11 +111,61 @@ function relLink(path, cwd) {
   return abs ? linkOf(line ? `${abs}:${line}` : abs) : null;
 }
 
+/** The `{host, path}` a git remote (ssh, scp-style or https) points at, `.git` dropped; null when it is none. */
+export function remoteOf(remote) {
+  const text = String(remote ?? "").trim();
+  const m = URL_REMOTE.exec(text) ?? SCP_REMOTE.exec(text);
+  if (!m) return null;
+  const host = (/^https?:/i.test(text) ? m[1] : m[1].replace(/:\d+$/, "")).toLowerCase();
+  return host && m[2] ? { host, path: m[2].replace(/^\/+/, "") } : null;
+}
+
+/** The remote of a `git remote -v` listing: origin's fetch URL, else the first remote's; null for none. */
+export function pickRemote(listing) {
+  const fetches = String(listing ?? "")
+    .split("\n")
+    .map((line) => /^(\S+)\s+(\S+)\s+\(fetch\)$/.exec(line.trim()))
+    .filter(Boolean);
+  return (fetches.find((m) => m[1] === "origin") ?? fetches[0])?.[2] ?? null;
+}
+
+/** The `{host, path}` of the repository a PR or MR page (`https://host/group/proj/pull/7`) belongs to; null for any other URL. */
+export function repoOfReview(url) {
+  const m = /^https?:\/\/([^/\s]+)\/(\S+)$/i.exec(String(url ?? "").trim());
+  const path = m && REVIEW_PAGE.exec(m[2])?.[1];
+  return path ? { host: m[1].toLowerCase(), path } : null;
+}
+
+/** The page of reference `op`+`n` in `repo` ({host, path}); null where that host has no such thing (`!` on GitHub). */
+function refPage(repo, op, n) {
+  if (!repo?.host || !repo.path) return null;
+  const parts = repo.path.split("/");
+  if (repo.host === GITHUB) return op === "#" && parts.length === 2 ? `https://${GITHUB}/${repo.path}/issues/${n}` : null;
+  return parts.length >= 2 ? `https://${repo.host}/${repo.path}/-/${op === "!" ? "merge_requests" : "issues"}/${n}` : null;
+}
+
+/** `text` with each PR or MR reference in it as a link; `repo` is where a bare `#7` or `!7` is read. */
+function linkRefs(text, repo) {
+  return text.replace(REF, (all, qualifier, op, n) => {
+    const at = qualifier ? { host: repo?.host ?? (op === "#" ? GITHUB : null), path: qualifier } : repo;
+    const page = refPage(at, op, n);
+    return page ? `[${all}](${page})` : all;
+  });
+}
+
 /**
  * Markdown with its bare URLs and paths as links, and a code span holding only one wrapped in a link. With `cwd`, a
- * path relative to it links too, to the file under it; without, it stays text.
+ * path relative to it links too, to the file under it; without, it stays text. With `refs` (the `{host, path}` of the
+ * repository the text is about, or null when unknown), `#7` and `!7` link to that repository's pages and `owner/repo#7`
+ * to its own; left out, no reference links.
  */
-export function linkify(text, { cwd = null } = {}) {
+export function linkify(text, { cwd = null, refs } = {}) {
+  const linked = linkPaths(text, cwd);
+  if (refs === undefined) return linked;
+  return linked.split(KEPT).map((part, i) => (i % 2 === 1 ? part : linkRefs(part, refs))).join("");
+}
+
+function linkPaths(text, cwd) {
   return String(text ?? "")
     .split(KEPT)
     .map((part, i) => {

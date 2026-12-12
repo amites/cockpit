@@ -42,6 +42,9 @@ Left to right, then top to bottom. Colours come from the layout's own theme (`co
   - the newest message stays in view only while you are there: reading back is never pulled down, and a "N new ↓"
     pill counts what came since; reaching the top, or "Earlier messages", reads further back with the first message
     kept where it was;
+  - a PR or MR reference in an answer (`#7`, `!34`, `acme/api#7`) is a link to its page, read against the agent's PR,
+    else the repository it changed last, else its folder's, on its git remote (GitHub or GitLab, subgroups kept); where
+    that is unknown, or in code, the words stay as written;
   - the prompts waiting their turn, under the conversation, each with a cross that takes it back;
   - the question it waits on as the cockpit question card, wide, right above the box;
   - the box, 22px corners, what you type above and what it is working with below: `+` for a file, what the agent may
