@@ -22,7 +22,7 @@ fn results_dir() -> PathBuf {
     files::cache().join("requests").join("results")
 }
 
-/// The folders the view reads: the config's (muted.json), Claude's costs, and the requests' outcomes.
+/// The folders the view reads: the config's (muted.json, archived.json), Claude's costs, and the requests' outcomes.
 pub fn dirs() -> Vec<PathBuf> {
     vec![files::config_dir(), files::cache().join("costs"), results_dir()]
 }
@@ -242,6 +242,7 @@ fn kind(kind: Kind) -> &'static str {
         Kind::Alert => "alert",
         Kind::Brief => "brief",
         Kind::Muted => "muted",
+        Kind::Archived => "archived",
         Kind::Worktree => "worktree",
     }
 }

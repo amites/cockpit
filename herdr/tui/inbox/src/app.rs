@@ -43,7 +43,7 @@ use crate::tree::{Paint, Tree};
 
 /// The documents' revision, the muted list's and start work's runs' times at the last rebuild, the 30 s period it fell in
 /// (the ages move every period), and where the worktrees stand.
-type Stamp = (u64, Option<SystemTime>, u64, Option<SystemTime>, u64);
+type Stamp = (u64, (Option<SystemTime>, Option<SystemTime>), u64, Option<SystemTime>, u64);
 
 /// The tag a batch's queued calls come back with.
 const QUEUED: &str = "queued";
@@ -228,7 +228,9 @@ impl App {
     }
 
     fn stamp(&self) -> Stamp {
-        let muted = std::fs::metadata(files::config_dir().join("muted.json")).and_then(|m| m.modified()).ok();
+        let changed = |path: std::path::PathBuf| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        // A repo muted or a PR archived elsewhere (the app, another inbox) shows here at the next tick.
+        let muted = (changed(files::config_dir().join("muted.json")), changed(crate::archive::path()));
         let starts = std::fs::metadata(files::cache().join("start-runs.json")).and_then(|m| m.modified()).ok();
         (self.docs.as_ref().map_or(0, |d| d.revision), muted, period(), starts, worktrees_seen())
     }
@@ -264,7 +266,8 @@ impl App {
             self.snapshot = None;
             return;
         };
-        let snapshot = changes::snapshot(data, &self.inputs.ci, &self.local.agents());
+        // Archived PRs count as seen: archiving or bringing one back is no change to flash.
+        let snapshot = changes::snapshot(&crate::archive::rejoin(data, &self.inputs.archived), &self.inputs.ci, &self.local.agents());
         if let Some(before) = &self.snapshot {
             for (key, change) in changes::diff(before, &snapshot) {
                 self.effects.start(&key, change.effect());

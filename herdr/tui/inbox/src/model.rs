@@ -1,4 +1,5 @@
-//! The inbox's caches as rows of a tree: the header and its error lines, then Today, Alerts, Review, Work and Other PRs.
+//! The inbox's caches as rows of a tree: the header and its error lines, then Today, Alerts, Review, Work and Other PRs,
+//! and the archived PRs still open, folded at the end.
 //! A source the hub reads says how it fails in its header chip, so its errors are no line of their own.
 
 use std::collections::{HashMap, HashSet};
@@ -9,6 +10,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use serde_json::{Value, json};
 
+use crate::archive;
 use crate::facts::{self, Config, OLD_REVIEW_DAYS, PREVIEW_WARN_HOURS, RED_ALERT_HOURS, age_days, ago, first_name, flag, list, reference, s};
 use crate::icons::icon;
 use crate::inputs::Inputs;
@@ -113,7 +115,9 @@ pub fn model(inputs: &Inputs, ctx: &Ctx, local: &mut Local) -> (Vec<Line<'static
     if let Some(today) = today(inputs.brief.as_ref(), inputs.routines.as_ref()) {
         top.push(today);
     }
-    let mut alerts = alerts(data, &ci, ctx.config, local);
+    // An archived PR of mine is still open: its branch keeps its sessions and worktrees from reading as merged.
+    let mine: Vec<Value> = list(&archive::rejoin(data, &inputs.archived), "mine").to_vec();
+    let mut alerts = alerts(data, &mine, &ci, ctx.config, local);
     for row in start_rows(&inputs.starts) {
         alerts.add(row);
     }
@@ -125,9 +129,12 @@ pub fn model(inputs: &Inputs, ctx: &Ctx, local: &mut Local) -> (Vec<Line<'static
     top.push(work);
     top.push(other);
     let merged: HashSet<(String, String)> = list(data, "merged").iter().map(|m| (s(m, "repo").into(), s(m, "branch").into())).collect();
-    let cleanup = cleanup(&inputs.worktrees, &merged, list(data, "mine"), local);
+    let cleanup = cleanup(&inputs.worktrees, &merged, &mine, local);
     if !cleanup.children.is_empty() {
         top.push(cleanup);
+    }
+    if !inputs.archived.is_empty() {
+        top.push(archived(&inputs.archived));
     }
     (head, top)
 }
@@ -237,7 +244,7 @@ fn alert(key: String, text: &str, style: Style) -> Row {
 
 /// Previews expiring, unhealthy or running a merged branch, red CI of the last hours and sessions left on merged
 /// branches.
-fn alerts(data: &Value, ci: &Value, config: &Config, local: &mut Local) -> Row {
+fn alerts(data: &Value, mine: &[Value], ci: &Value, config: &Config, local: &mut Local) -> Row {
     let mut alerts = Row::text("alerts", heading("alert", "Alerts", ""));
     let previews = list(data, "previews");
     let mut ids: Vec<&str> = previews.iter().map(|b| s(b, "id")).collect::<HashSet<_>>().into_iter().collect();
@@ -288,7 +295,7 @@ fn alerts(data: &Value, ci: &Value, config: &Config, local: &mut Local) -> Row {
             alerts.add(row.acts(acts));
         }
     }
-    for (space, (repo, branch)) in local.merged_sessions(&merged, list(data, "mine"), config) {
+    for (space, (repo, branch)) in local.merged_sessions(&merged, mine, config) {
         let label = format!("merged {repo} {branch}");
         let is_worktree = local.spaces().get(&space).is_some_and(|w| flag(&w["worktree"], "is_linked_worktree"));
         let tab = space.strip_prefix("tab:");
@@ -372,6 +379,7 @@ fn review_row(pr: &Value) -> Row {
     if !is_direct {
         acts.push(RowAct::new("mute repo", 'm', call("set_muted", vec![json!(s(pr, "repo")), json!(true)])));
     }
+    acts.push(archive_act(pr, true));
     let by = if s(pr, "authorName").is_empty() { s(pr, "author") } else { s(pr, "authorName") };
     let asked = if is_direct { "asked of you" } else { "asked of your team" };
     let info = vec![
@@ -394,6 +402,53 @@ fn review_row(pr: &Value) -> Row {
         .section("Review")
         .kind(Kind::Review)
         .item(pr)
+}
+
+/// Archives a PR, or brings it back: it leaves the inbox and waits under Archived while it is open.
+pub fn archive_act(pr: &Value, on: bool) -> RowAct {
+    RowAct::new(if on { "archive" } else { "unarchive" }, 'a', call("set_archived", vec![json!(s(pr, "url")), json!(on)]))
+}
+
+/// What an archived PR was in the inbox, as its row says it.
+fn archived_from(pr: &Value) -> &'static str {
+    match s(pr, archive::FROM) {
+        "direct" => "asked of you",
+        "team" => "asked of your team",
+        "botPrs" => "by a bot",
+        _ => "yours",
+    }
+}
+
+/// The archived PRs still open, folded: each brought back with `a` (unarchive) or opened; one that closes leaves.
+fn archived(prs: &[Value]) -> Row {
+    let mut section = Row::text("archived", heading("archive", "Archived", &format!("{} still open", prs.len()))).folded();
+    for pr in prs {
+        let from = archived_from(pr);
+        let info = vec![
+            Line::from(vec![Span::styled(format!("{}  ", reference(pr)), dim()), Span::styled(s(pr, "title").to_string(), strong())]),
+            Line::styled(format!("archived · {from} · updated {} ago", ago(s(pr, "updatedAt"))), dim()),
+            Line::styled(s(pr, "url").to_string(), dim()),
+        ];
+        let cells = Cells {
+            lead: vec![(icon("archive").into(), dim())],
+            reference: (reference(pr), dim()),
+            title: (s(pr, "title").into(), dim()),
+            notes: (from.into(), dim()),
+            age: ago(s(pr, "updatedAt")),
+        };
+        let acts = vec![archive_act(pr, false).main(), RowAct::new("open", 'o', open(s(pr, "url")))];
+        section.add(
+            Row::cells(s(pr, "url"), cells, format!("{} {}", reference(pr), s(pr, "title")))
+                .acts(acts)
+                .primary(call("details", vec![pr.clone()]))
+                .info(info)
+                .status(s(pr, "url"))
+                .section("Archived")
+                .kind(Kind::Archived)
+                .item(pr),
+        );
+    }
+    section
 }
 
 /// Review requests: direct ones first, then team ones; old ones, bots' and muted repos folded away, and in the compact
@@ -552,6 +607,33 @@ mod tests {
         assert_eq!(lit(&review(&data, &[], false, Scope::Me)).1, ["1 for you"]);
         assert_eq!(lit(&review(&data, &[], false, Scope::Team)).1, ["2 team"]);
         assert!(lit(&all).1.is_empty(), "all of them highlights nothing");
+    }
+
+    #[test]
+    fn an_archived_pr_waits_folded_under_archived_and_a_brings_it_back() {
+        let mut mine = pr("docs", 5, "me");
+        mine["title"] = json!("Fix the typo in the plan table");
+        let data = json!({"direct": [pr("api", 1, "maya")], "team": [], "botRepos": [], "mine": [mine]});
+        let (data, taken) = archive::split(Some(data), &["https://github.com/acme/docs/pull/5".to_string()]);
+        assert!(list(data.as_ref().unwrap(), "mine").is_empty(), "it leaves my PRs");
+        let section = archived(&taken);
+        assert_eq!(section.key, "archived");
+        assert!(!section.expand, "the archive starts folded");
+        let row = &section.children[0];
+        assert_eq!((row.key.as_str(), row.kind, row.section.as_str()), ("https://github.com/acme/docs/pull/5", Kind::Archived, "Archived"));
+        let back = row.acts.iter().find(|a| a.act.main).expect("a main action");
+        let call = back.call.as_ref().expect("it calls the hub");
+        assert_eq!((back.act.label.as_str(), back.act.key, call.function), ("unarchive", Some('a'), "set_archived"));
+        assert_eq!(call.args, vec![json!("https://github.com/acme/docs/pull/5"), json!(false)]);
+        assert_eq!(archived_from(row.item.as_ref().unwrap()), "yours");
+    }
+
+    #[test]
+    fn every_review_request_can_be_archived_with_a() {
+        let row = review_row(&pr("api", 1, "maya"));
+        let act = row.acts.iter().find(|a| a.act.label == "archive").expect("an archive action");
+        let call = act.call.as_ref().unwrap();
+        assert_eq!((act.act.key, call.function, &call.args), (Some('a'), "set_archived", &vec![json!("https://github.com/acme/api/pull/1"), json!(true)]));
     }
 
     #[test]

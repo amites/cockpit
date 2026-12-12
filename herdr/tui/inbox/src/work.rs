@@ -219,6 +219,7 @@ impl<'a> Build<'a> {
             acts.push(RowAct::new("mark ready", 'Y', call("ready", vec![pr.clone()])));
         }
         acts.push(RowAct::new("work on it", 'n', call("start", vec![pr.clone()])).confirm(format!("start-{}", s(pr, "url"))));
+        acts.push(crate::model::archive_act(pr, true));
         let review = if s(pr, "review").is_empty() { "no review".to_string() } else { s(pr, "review").to_lowercase().replace('_', " ") };
         let ci_state = match running {
             Some(r) => format!("running {}/{}", text(r, "done"), text(r, "total")),
@@ -564,5 +565,13 @@ mod tests {
         let settled = acts_of(json!({"repo": "api", "number": 7, "url": "https://github.com/acme/api/pull/7", "title": "x", "branch": "me/x", "base": "main",
             "review": "APPROVED", "ci": "SUCCESS", "threads": 0, "updatedAt": "2026-11-12T08:00:00Z"}));
         assert!(!settled.iter().any(|a| a.0 == "address review"), "nothing open, nothing to address");
+    }
+
+    #[test]
+    fn my_pr_can_be_archived_with_a() {
+        let acts = acts_of(json!({"repo": "api", "number": 7, "url": "https://github.com/acme/api/pull/7", "title": "x", "branch": "me/x", "base": "main",
+            "review": "", "ci": "", "updatedAt": "2026-11-12T08:00:00Z"}));
+        let act = acts.iter().find(|a| a.0 == "archive").expect("an archive action");
+        assert_eq!((act.1, act.2, act.3), (Some('a'), false, "set_archived"), "a secondary action");
     }
 }

@@ -79,6 +79,7 @@ fn action(app: &str, name: &str) -> Option<Action> {
         ("inbox", "details") => inbox::details,
         ("inbox", "open_url") => inbox::open_url,
         ("inbox", "set_muted") => inbox::set_muted,
+        ("inbox", "set_archived") => inbox::set_archived,
         ("home", "pin_order") => pins::pin_order,
         ("inbox", "fix_ci") => inbox::fix_ci,
         ("inbox", "address_review") => inbox::address_review,
