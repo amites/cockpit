@@ -314,6 +314,9 @@ pub fn poll() -> bool {
                 && let Some(screen) = term::screen(&live.handle, 0)
             {
                 let mut q = prompt::read_for(&screen, &prompt::Shapes::of(&live.agent));
+                // The wait began at the last look that saw it blocked, else now: what `observe` below takes in.
+                let since = st.agents.get(&live.handle).filter(|e| e.class == "blocked").map_or(live.since.unwrap_or(now), |e| e.since);
+                whole_command(&live, &facts[&live.handle], since, &screen, &mut q);
                 // A plan approval shows the whole plan from the transcript: its screen scrolls only part of it.
                 if q.permission
                     && let Some((plan, session)) = plan_of(&live, &facts[&live.handle])
@@ -458,6 +461,53 @@ fn plan_of(live: &Live, facts: &Value) -> Option<(String, String)> {
     let plan = cockpit_core::transcripts::plan(agent.plan?, agent.transcripts, &transcript)?;
     let session = session.or_else(|| transcript.file_stem().map(|s| s.to_string_lossy().into_owned()))?;
     Some((plan, session))
+}
+
+/// How long before its wait began a transcript may have been written last for its open call to be the one the screen
+/// asks about, in ms: a hook that asks for confirmation runs between the call and its prompt.
+const FRESH_MS: u64 = 60_000;
+
+/// Shows in full a cut permission quoting a command taller than the screen, from the call its transcript leaves open
+/// (`prompt::Question::with_command`), its agent's table naming the tool and its arguments. Only when that transcript
+/// was written for this wait, which began at `since` (ms), or at most FRESH_MS before it.
+fn whole_command(live: &Live, facts: &Value, since: u64, screen: &str, q: &mut Question) -> Option<()> {
+    if !q.permission || !q.cut {
+        return None;
+    }
+    let agent = cockpit_core::agent::of_program(&live.agent).or_else(|| cockpit_core::agent::of_program(&live.program))?;
+    let quotes = agent.command?;
+    let transcript = live.transcript.as_ref().map(PathBuf::from).or_else(|| transcript_of(live, facts, session_of(live, facts).as_deref()?))?;
+    let (tool, input, written) = open_call(transcripts_kind(Some(&agent), &transcript), &transcript)?;
+    if tool != quotes.tool || written.saturating_add(FRESH_MS) < since {
+        return None;
+    }
+    q.with_command(screen, input[quotes.arg].as_str()?, input[quotes.about].as_str().unwrap_or_default());
+    Some(())
+}
+
+/// The call a transcript leaves open (`transcripts::pending_call`), with when the file was last written (ms): read
+/// again only once the file's size or time changes.
+fn open_call(kind: cockpit_core::transcripts::Transcripts, path: &std::path::Path) -> Option<(String, Value, u64)> {
+    type Held = HashMap<PathBuf, ((u64, std::time::SystemTime), Option<(String, Value)>)>;
+    static HELD: Mutex<Option<Held>> = Mutex::new(None);
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    let written = u64::try_from(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis()).ok()?;
+    let stamp = (meta.len(), modified);
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    let held = held.get_or_insert_with(HashMap::new);
+    let call = match held.get(path) {
+        Some((at, call)) if *at == stamp => call.clone(),
+        _ => {
+            let call = cockpit_core::transcripts::pending_call(kind, path);
+            if held.len() > 64 {
+                held.clear();
+            }
+            held.insert(path.to_path_buf(), (stamp, call.clone()));
+            call
+        }
+    };
+    call.map(|(tool, input)| (tool, input, written))
 }
 
 /// The argument of the tool `agent` asks through before it carries a plan out, when `tool` is that one.
@@ -1649,8 +1699,15 @@ pub(crate) fn short(text: &str, max: usize) -> String {
 
 /// The screen read again: what the agent asks now.
 fn reread(handle: &str) -> Question {
-    let agent = find(handle).map(|a| a.live.agent).unwrap_or_default();
-    let q = prompt::read_for(&term::screen(handle, 0).unwrap_or_default(), &prompt::Shapes::of(&agent));
+    let live = find(handle).map(|a| a.live);
+    let agent = live.as_ref().map(|l| l.agent.clone()).unwrap_or_default();
+    let screen = term::screen(handle, 0).unwrap_or_default();
+    let mut q = prompt::read_for(&screen, &prompt::Shapes::of(&agent));
+    // A command cut on the screen is answered once it is shown whole, as the card showed it.
+    let since = states().agents.get(handle).filter(|e| e.class == "blocked").map(|e| e.since);
+    if let (Some(live), Some(since)) = (&live, since) {
+        whole_command(live, &facts_doc()[handle], since, &screen, &mut q);
+    }
     if let Some(a) = snap().agents.iter_mut().find(|a| a.live.handle == handle) {
         a.question = Some(q.clone());
     }
@@ -2266,6 +2323,50 @@ mod tests {
         assert_eq!(looked.get(), 2);
         assert_eq!(located_with("s-kept", "/w", 99_000 + UNFOUND_MS, || find(Some(path.clone()))), Some(path), "then looked for again");
         assert_eq!(looked.get(), 3);
+    }
+
+    #[test]
+    fn a_cut_command_is_shown_whole_only_from_a_transcript_written_for_this_wait() {
+        let command = "mix ecto.migrate && rm -rf tmp/quota-cache && mix test test/api/quota_test.exs";
+        let screen = " │ mix ecto.migrate && rm -rf tmp/quota-cache && mix test\n │ test/api/quota_test.exs\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n │ Hook PreToolUse:Bash requires confirmation for this command:\n │ [careful] Destructive: recursive delete (rm -r).\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel · Tab to amend\n";
+        let claude = prompt::Shapes::of("claude");
+        let dir = tempfile::tempdir().unwrap();
+        let ask = json!({"type": "user", "message": {"role": "user", "content": "Migrate and test the quota"}});
+        let call = |name: &str, id: &str| json!({"type": "assistant", "message": {"id": "m1", "content": [{"type": "tool_use", "id": id, "name": name, "input": {"command": command, "description": "Migrate, then test"}}]}});
+        let result = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": ""}]}});
+        let lines = |n: &str, rows: &[Value]| {
+            let path = dir.path().join(n);
+            std::fs::write(&path, rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+            path
+        };
+        let written = |path: &PathBuf| {
+            u64::try_from(std::fs::metadata(path).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()).unwrap()
+        };
+        let shown = |path: &PathBuf, since: u64| {
+            let live = Live {
+                handle: "app:t9".into(),
+                agent: "claude".into(),
+                status: "blocked".into(),
+                transcript: Some(path.display().to_string()),
+                ..Live::default()
+            };
+            let mut q = prompt::read_for(screen, &claude);
+            assert!(q.permission && q.cut, "{q:?}");
+            whole_command(&live, &Value::Null, since, screen, &mut q);
+            (!q.cut).then_some(q.preview)
+        };
+        let open = lines("open.jsonl", &[ask.clone(), call("Bash", "t1")]);
+        let at = written(&open);
+        let preview = shown(&open, at + 1_000).expect("written for this wait: shown whole");
+        assert!(preview.starts_with(command) && preview.contains("Migrate, then test") && preview.contains("[careful]"), "{preview}");
+        assert!(shown(&open, at + FRESH_MS).is_some(), "a hook can take its time before the prompt shows");
+        assert!(shown(&open, at + FRESH_MS + 1).is_none(), "a transcript last written before this wait: stale, still cut");
+        // Its result is in: the screen asks about something else.
+        let answered = lines("answered.jsonl", &[ask.clone(), call("Bash", "t1"), result]);
+        assert!(shown(&answered, written(&answered)).is_none());
+        // A call of another tool quotes no command.
+        let edit = lines("edit.jsonl", &[ask, call("Edit", "t1")]);
+        assert!(shown(&edit, written(&edit)).is_none());
     }
 
     #[test]

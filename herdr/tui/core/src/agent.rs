@@ -42,6 +42,18 @@ pub enum Plan {
     LastMessage,
 }
 
+/// The tool call whose command a permission prompt quotes: the screen can show only its end, the transcript holds it
+/// whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Command {
+    /// The tool, as the transcript names it.
+    pub tool: &'static str,
+    /// The argument holding the command.
+    pub arg: &'static str,
+    /// The argument saying what the command is for, which the prompt can show under it.
+    pub about: &'static str,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Agent {
     /// Herdr's integration id, also its `program` name (`claude`, `codex`, `opencode`).
@@ -66,6 +78,9 @@ pub struct Agent {
     /// Where its plan is read whole while it asks to carry one out. None where it has no plan mode, or none measured
     /// or documented.
     pub plan: Option<Plan>,
+    /// The call whose command its permission prompt quotes, read whole when its screen shows only the end. None where
+    /// not measured.
+    pub command: Option<Command>,
     /// Non-interactive, on a new branch of a past session. Empty when unsupported.
     pub run_fork: Vec<String>,
     /// Lets an unattended run edit files in its folder without asking. Empty when it has no such switch.
@@ -292,6 +307,7 @@ impl Row<'_> {
             fork: v(self.fork),
             transcripts: self.transcripts,
             plan: None,
+            command: None,
             run_fork: v(self.run_fork),
             edits: v(self.edits),
             add_dir: v(self.add_dir),
@@ -366,6 +382,13 @@ const PLANS: &[(&str, Plan)] = &[
     ("qwen", Plan::Argument { tool: "exit_plan_mode", arg: "plan" }),
     // Gemini CLI (geminicli.com tools/planning): `exit_plan_mode(plan_path=…)` names the plan file under its plans folder.
     ("gemini", Plan::File { tool: "exit_plan_mode", arg: "plan_path" }),
+];
+
+/// The call each agent's command permission quotes, as measured.
+const COMMANDS: &[(&str, Command)] = &[
+    // Claude Code 2.1.332 (measured): the Bash prompt quotes `command` (its end, under a gutter, when it is taller than
+    // the screen) and can show `description` under it.
+    ("claude", Command { tool: "Bash", arg: "command", about: "description" }),
 ];
 
 /// How each agent's permission prompts read, as measured: (id, patterns of the text above the menu).
@@ -657,6 +680,7 @@ pub fn builtin() -> Vec<Agent> {
                 agent.permission = v(shapes);
             }
             agent.plan = PLANS.iter().find(|(id, _)| *id == row.id).map(|(_, plan)| *plan);
+            agent.command = COMMANDS.iter().find(|(id, _)| *id == row.id).map(|(_, command)| *command);
             if let Some((_, stream, new_session)) = STREAM.iter().find(|(id, _, _)| *id == row.id) {
                 (agent.stream, agent.new_session) = (Some(v(stream)), v(new_session));
             }
@@ -1153,6 +1177,7 @@ fn laid_over(mut list: Vec<Agent>, overrides: &serde_json::Map<String, Value>) -
             fork: vec![],
             transcripts: Transcripts::None,
             plan: None,
+            command: None,
             run_fork: vec![],
             edits: vec![],
             add_dir: vec![],

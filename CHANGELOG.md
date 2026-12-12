@@ -16,6 +16,9 @@ must be here first.
   agent (Ready for Claude by default) asks first, and the hub refuses it without that confirm
 - New: a request's `localPath` is where its review agent starts, with a prompt for hosts other than GitHub
 - Fix: images attached to a chat message show as pictures in the sent message instead of `[Image #1]`, for Claude Code and Codex sessions
+- Fix: a Claude Code command permission taller than its terminal (a long Bash command, often one a hook asks to confirm)
+  shows the whole command from the transcript with its choices in Chat, Home and Needs you, when the end its screen
+  shows is the one call left open; anything else is still answered in its terminal
 
 ## 1.10.0 (2026-12-01)
 

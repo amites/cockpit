@@ -162,6 +162,28 @@ impl Question {
         self.permission = true;
     }
 
+    /// Shows in full a cut permission that quotes a command taller than the screen: `command` is the call its
+    /// transcript leaves open and `about` what that call says it is for. Only when every line the screen shows from its
+    /// top down to the hook's note (or to the question) is the end of that command, read as the screen wraps it, with
+    /// `about` under it or not. The preview then holds the command, what it is for and the hook's note, and nothing is
+    /// cut. Any other prompt is left as read.
+    pub fn with_command(&mut self, screen: &str, command: &str, about: &str) {
+        if !self.permission || !self.cut || command.trim().is_empty() {
+            return;
+        }
+        let Some((shown, note)) = quoted(screen, &self.text) else { return };
+        let ends = |lines: &[String]| covered(command, lines).is_some_and(|n| n >= SHOWN_MIN);
+        let about_under = |k: usize| !about.trim().is_empty() && covered(about, &shown[k..]) == Some(spaced(about).len()) && ends(&shown[..k]);
+        if !ends(&shown) && !(1..shown.len()).any(about_under) {
+            return;
+        }
+        let mut parts = vec![command.trim_end().to_string()];
+        parts.extend(Some(about.trim().to_string()).filter(|a| !a.is_empty()));
+        parts.extend(Some(note.join("\n")).filter(|n| !n.is_empty()));
+        self.preview = parts.join("\n\n");
+        self.cut = false;
+    }
+
     /// Whether the menu approves a plan: its question or a choice names the plan or its implementation (Claude Code,
     /// Codex, Gemini), or its choices are the ones Qwen Code's docs give (proceed once or always, restore, cancel).
     fn about_plan(&self) -> bool {
@@ -328,6 +350,58 @@ pub fn read_for(screen: &str, shapes: &Shapes) -> Question {
 
 /// What a permission cockpit cannot show in full is told, on every surface: it is answered in the agent's terminal.
 pub const CUT: &str = "Part of what it would run is off its screen: answer it in its terminal";
+
+/// How much of a command, in characters, a screen has to show before its lines can tell that command from another.
+const SHOWN_MIN: usize = 20;
+/// The dashed rule Claude Code draws at column 0 between a quoted command and a hook's note on it: a command's own
+/// lines are indented under the prompt's gutter.
+static NOTE_RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^╌{8,}\s*$").unwrap());
+
+/// What a permission quotes, from the top of the screen down to its question: the command's lines with the gutter
+/// taken off, and the lines of a hook's note under the dashed rule. None unless the line right above the menu is the
+/// last line of `question`.
+fn quoted(screen: &str, question: &str) -> Option<(Vec<String>, Vec<String>)> {
+    let raw: Vec<&str> = screen.lines().collect();
+    let lines: Vec<String> = raw.iter().map(|l| unframe(l)).collect();
+    let (_, first, _) = numbered_menu(&lines, screen)?;
+    let at = (0..first).rev().find(|&i| !lines[i].trim().is_empty())?;
+    if Some(lines[at].trim()) != question.lines().last().map(str::trim) {
+        return None;
+    }
+    let (quote, note) = raw[..at].split_at((0..at).find(|&i| NOTE_RULE.is_match(raw[i])).unwrap_or(at));
+    let gutter = |l: &&str| {
+        let l = l.trim_start();
+        l.strip_prefix('│').unwrap_or(l).trim().to_string()
+    };
+    let shown = quote.iter().map(gutter).filter(|l| !l.is_empty()).collect();
+    let note = note.iter().skip(1).map(|l| unframe(l).trim().to_string()).filter(|l| !l.is_empty()).collect();
+    Some((shown, note))
+}
+
+/// How much of `full` the screen's `lines` show at its end, in characters of `spaced(full)`: None when they are not its
+/// end, or show nothing. A line break on the screen stands for a space or for nothing, as it wraps a long line at a
+/// word or inside one.
+fn covered(full: &str, lines: &[String]) -> Option<usize> {
+    let full = spaced(full);
+    let mut end = full.len();
+    let mut any = false;
+    for line in lines.iter().rev().map(|l| spaced(l)).filter(|l| !l.is_empty()) {
+        if any && end > 0 && full[end - 1] == ' ' {
+            end -= 1;
+        }
+        let start = end.checked_sub(line.len())?;
+        if full[start..end] != line[..] {
+            return None;
+        }
+        (end, any) = (start, true);
+    }
+    any.then_some(full.len() - end)
+}
+
+/// The text with each run of whitespace read as one space, and none at either end.
+fn spaced(text: &str) -> Vec<char> {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect()
+}
 /// A numbered menu, walking up from its last choice to choice 1: the question and the line choice 1 is on.
 fn numbered_menu(lines: &[String], screen: &str) -> Option<(Question, usize, usize)> {
     let last = (0..lines.len()).rev().find(|&i| OPTION.is_match(&lines[i]))?;
@@ -902,6 +976,98 @@ Enter to select · ↑/↓ to navigate · Esc to cancel";
     const PLAN: &str = include_str!("../tests/fixtures/screens/claude-plan.txt");
     const PLAN_SCROLL: &str = include_str!("../tests/fixtures/screens/claude-plan-scroll.txt");
     const TRUST: &str = include_str!("../tests/fixtures/screens/claude-trust.txt");
+
+    const BASH_TALL: &str = include_str!("../tests/fixtures/screens/claude-bash-tall.txt");
+    /// The call behind BASH_TALL, whole: its screen shows the end of it.
+    const TALL_COMMAND: &str = r#"cat > deploy/quota.sh <<'EOF'
+#!/bin/sh
+set -eu
+ssh "$HOST" sh <<'REMOTE'
+if [ -n "$MIGRATE" ]; then
+  mix ecto.migrate
+fi
+
+healthy() {
+  for _ in $(seq 1 20); do
+    curl -fsS --max-time 2 "$HEALTH" >/dev/null 2>&1 && return 0
+    sleep 0.5
+  done
+  return 1
+}
+
+if healthy; then
+  echo "healthy"
+  exit 0
+fi
+echo "health check failed; rolling back" >&2
+REMOTE
+echo "deployed to $HOST"
+EOF
+bash -n deploy/quota.sh && echo syntax-ok && rm -rf tmp/quota-cache && sed -i '' 's/^QUOTA_LIMIT=100$/QUOTA_LIMIT=100\nQUOTA_WINDOW=day/' deploy/env.example .env.example && grep -c QUOTA_WINDOW deploy/env.example .env.example"#;
+
+    #[test]
+    fn a_command_taller_than_the_screen_is_shown_whole_when_its_shown_end_is_the_open_call() {
+        let claude = shapes("claude");
+        let about = "Write and check the quota deploy script";
+        let cut = read_as(BASH_TALL, &claude);
+        assert!(cut.permission && cut.cut, "no frame on the screen: cut as read");
+        let mut q = cut.clone();
+        q.with_command(BASH_TALL, TALL_COMMAND, about);
+        assert!(!q.cut, "{q:?}");
+        assert!(q.preview.starts_with("cat > deploy/quota.sh <<'EOF'\n#!/bin/sh\n"), "the whole command: {}", q.preview);
+        assert!(q.preview.contains(&format!(".env.example\n\n{about}\n\nHook PreToolUse:Bash")), "{}", q.preview);
+        assert!(q.preview.ends_with("settings.json to update hooks"), "the hook's note is kept: {}", q.preview);
+        assert_eq!((q.json()["cut"].clone(), q.json()["terminal_only"].clone()), (json!(false), Value::Null));
+        assert_eq!(q.identity(), cut.identity(), "still the prompt it was: a dismissal or an answer's fingerprint holds");
+        assert_eq!(q.fingerprint(1), cut.fingerprint(1));
+
+        let lifted = |screen: &str, command: &str, about: &str| {
+            let mut q = read_as(screen, &claude);
+            q.with_command(screen, command, about);
+            !q.cut
+        };
+        // Another command: its end is not what the screen shows.
+        assert!(!lifted(BASH_TALL, "rm -rf tmp/quota-cache", about));
+        assert!(!lifted(BASH_TALL, &TALL_COMMAND.replace("rm -rf tmp/quota-cache", "rm -rf tmp"), about), "a word changed on the screen's part");
+        assert!(!lifted(BASH_TALL, &format!("{TALL_COMMAND} && rm -rf ~"), about), "more after what the screen shows");
+        assert!(!lifted(BASH_TALL, &TALL_COMMAND.replace("tmp/quota-cache", "tmp/ quota-cache"), about), "a space where the screen has none");
+        assert!(!lifted(BASH_TALL, "", about));
+        // The screen wraps a long line inside a word, or between two: either reads as the same command.
+        let mid_word = BASH_TALL.replace(" │ grep -c QUOTA_WINDOW deploy", " │ grep -c QUOTA_WIN\n │ DOW deploy");
+        assert!(lifted(&mid_word, TALL_COMMAND, about));
+        let at_word = BASH_TALL.replace(" │ grep -c QUOTA_WINDOW deploy", " │ grep -c\n │ QUOTA_WINDOW deploy");
+        assert!(lifted(&at_word, TALL_COMMAND, about));
+        // Words above the command that are not its own: the top of the screen is not the command's.
+        assert!(!lifted(&format!("⏺ Writing the deploy script\n{BASH_TALL}"), TALL_COMMAND, about));
+        // A menu framed in full is left as read.
+        let mut framed = read_as(BASH, &claude);
+        let before = framed.clone();
+        framed.with_command(BASH, "mix test test/api/quota_test.exs", "Run the quota tests");
+        assert_eq!(framed, before, "nothing cut: nothing to lift");
+        // Too little of it on the screen to tell it from another command.
+        let short = " │ mix test\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n";
+        assert!(!lifted(short, "cd apps/api && mix test", "Run the tests"));
+    }
+
+    #[test]
+    fn what_a_command_is_for_can_show_under_its_shown_end() {
+        let claude = shapes("claude");
+        let lines: Vec<String> = (0..80).map(|i| format!("rm -rf build/cache/part-{i}")).collect();
+        let command = lines.join("\n");
+        let screen = lines.iter().map(|l| format!("   {l}\n")).collect::<String>()
+            + "   Remove the build cache, part by part\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for rm commands\n   3. No\n";
+        let mut q = read_as(&screen, &claude);
+        assert!(q.cut);
+        q.with_command(&screen, &command, "Remove the build cache, part by part");
+        assert!(
+            !q.cut && q.preview.starts_with("rm -rf build/cache/part-0\n") && q.preview.ends_with("part-79\n\nRemove the build cache, part by part"),
+            "{q:?}"
+        );
+        // Another description under it is no part of the command, nor the one the call gives.
+        let mut q = read_as(&screen, &claude);
+        q.with_command(&screen, &command, "Clear the cache");
+        assert!(q.cut);
+    }
 
     #[test]
     fn a_plan_approval_shows_the_whole_plan_from_the_transcript_as_markdown() {
