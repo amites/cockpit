@@ -15,7 +15,11 @@ must be here first.
 - New: a group's to-do completes, reopens, adds, edits and moves tasks; moving or adding into a section that can start an
   agent (Ready for Claude by default) asks first, and the hub refuses it without that confirm
 - New: a request's `localPath` is where its review agent starts, with a prompt for hosts other than GitHub
+- Fix: a browser an agent opens no longer takes the window: the focus goes back to where you were, a globe on its session's sidebar row says it is waiting, and the side panel opens on it when you go to that session (`browserTakesFocus` brings back the old behaviour)
+- Fix: a session started from the Start dialog comes up in Cockpit Chat only if you are still where you started it; otherwise its sidebar row is marked
 - Fix: images attached to a chat message show as pictures in the sent message instead of `[Image #1]`, for Claude Code and Codex sessions
+- New: every diagram in Documents (flowcharts, Mermaid, sequence charts, the blueprint) zooms and pans like a map: drag to pan, ⌘ and the wheel or a pinch to zoom about the pointer, and a corner toolbar with −, +, the zoom and Fit; `+`, `-` and `0` work on the diagram in focus
+- New: each side panel view's header has a button to fill the window with the panel and to bring it back to its size, the same toggle as ⌃⌘0 and the activity bar's, and an × beside it that closes the side panel
 - Fix: a Claude Code command permission taller than its terminal (a long Bash command, often one a hook asks to confirm)
   shows the whole command from the transcript with its choices in Chat, Home and Needs you, when the end its screen
   shows is the one call left open; anything else is still answered in its terminal

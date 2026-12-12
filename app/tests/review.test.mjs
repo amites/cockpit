@@ -267,7 +267,8 @@ function drawing(state) {
   };
   const primitives = Object.fromEntries(["div", "svg", "image", "h_flex", "v_flex"].map((name) => [name, (path) => element(name, path)]));
   const stubs = {
-    herdr: { shared: (key) => state.get(key), setShared: (key, value) => state.set(key, value), theme: () => ({ foreground: "#eeeeee", muted: "#aaaaaa", dim: "#888888", background: "#101010", border: "#333333" }) },
+    // The side panel beside the agent, unless a test puts another layout in `state`.
+    herdr: { layout: () => state.get("tree") ?? { id: "root", children: [{ id: "view" }, { id: "panel" }] }, run: () => {}, shared: (key) => state.get(key), setShared: (key, value) => state.set(key, value), theme: () => ({ foreground: "#eeeeee", muted: "#aaaaaa", dim: "#888888", background: "#101010", border: "#333333" }) },
     "gpui-kit": primitives,
     "gpui-base": { ...primitives, VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) } },
   };
@@ -293,6 +294,10 @@ test("with several repositories the review draws a pill per repository and a chi
   const ids = d.ids(r.header(new Proxy({}, { get: () => "#888888" }), false));
   assert.ok(ids.includes(`review-repo-${API}`) && ids.includes("review-repo-/work/acme/web"), `a pill per repository: ${ids}`);
   assert.ok(ids.includes("review-branch"), "the branch chip");
+  assert.ok(ids.includes("review-full"), "the full panel toggle in the header");
+  state.set("tree", { id: "root", children: [{ id: "review" }] });
+  assert.ok(!d.ids(r.header(new Proxy({}, { get: () => "#888888" }), false)).includes("review-full"), "no toggle where the layout has no side panel");
+  state.delete("tree");
   assert.ok(d.flat(r.header(new Proxy({}, { get: () => "#888888" }), false)).includes("eng-412-quotas · → main · 2 commits"), "the header's facts");
   assert.deepEqual(JSON.parse(JSON.stringify(r.branches())), ["eng-412-quotas", "main"], "the branches to pick from: the head, then the repository's, each once");
   // One repository: no pills, still the chip.

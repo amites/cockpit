@@ -404,8 +404,17 @@ showing the terminal: a `screen` stack over a 56px `chat-top` bar, beside the co
 `workspace-chrome` brand row, `sidebar` view and footer), which ⌘B opens and closes. Its agent screen is a row of the
 `view` stack (`chat` and `tab`) beside the same `panel` the cockpit layout has, so `show`'s charts, the review screen,
 files and changes are ⌘⌥B away in both, and so is `web`, the Chromium side browser's slot. Its panel also has `browser`, a block of the tab in front: a terminal-browser
-split beside the agent opens the panel there, at least 600px wide, with its tab zoomed on the browser (`browser.js`,
-on the top bar's clock), and the chat's box keeps the keyboard. The panel put on another child or closed, the Tab
+split beside the agent waits behind a globe on its session's sidebar row until the person goes to that session, clicks
+the globe, or opens the panel on the browser; then the panel opens there, at least 600px wide, with its tab zoomed on the
+browser (`browser.js`, on the top bar's clock), and the chat's box keeps the keyboard. terminal-browser focuses its split,
+its tab and its pane: in every layout, the sidebar's clock (`guardFocus`) sees the focus land on a pane that appeared
+less than 4 s before in a tab an agent runs in, with no click or key of the person's in the mod just before, and gives
+it back to the space, tab and pane the person was on (in their own tab only once it is a browser and they were on the
+agent; a browser split from their own shell is theirs). The restore is checked once it had time to land, tried once
+more, then left; while it is on its way, the chat's subject, the sidebar's screen and the web panel stay where they were
+(`focusHeld`). A browser waiting in the tab in front also gets a globe on the top bar. `browserTakesFocus` brings back the browser taking the focus
+and the panel at once. A session started from the Start dialog comes up in Cockpit Chat only when the person is still
+where they started it; otherwise its sidebar row is marked. The panel put on another child or closed, the Tab
 screen, or another layout gives the tab back unzoomed; the Tab screen hands the browser back to the panel on the way
 back to the chat, and a browser closing closes its panel. Here the panel is the chat subject's (`panelFollows` in
 `commands.js`): whether it is open, its child, the file it opened last and the editor's tabs, unsaved edits included,
@@ -633,7 +642,15 @@ to include and exclude and ignored files; results group by file, a click opens t
 through them. Replace all shows every change as a diff first and writes only once confirmed, leaving a match whose file
 moved since; the last replacement can be undone. Review follows the latest repository too, with the same pills. The
 activity bar's maximize button (⌃⌘0, `cockpit.panel-full`) has the panel fill the work area, the agent's view hidden
-behind it, and gives the width back when pressed again or when the panel closes.
+behind it, and gives the width back when pressed again or when the panel closes: the width it had before, kept per
+layout in shared `cockpit.panel.full` (420px when none was kept). The same toggle sits at the right of the header of
+each panel view cockpit draws (Documents, Review, the runbook, Files, Git, Search and the editor), `PanelFull` in
+`ui.js`, which runs `cockpit.panel-full` so the key, the activity bar and the headers stay in step: a maximize icon,
+"Fill the window (⌃⌘0)", while the panel sits beside the agent, a minimize icon, "Back to its size (⌃⌘0)", while it
+fills the window (`panel-full.js`). Beside it an × closes the side panel (`cockpit.panel-close`, the agent's view coming
+back first when the panel filled the window); the editor keeps its own ×, which gives the panel back to what it showed
+before the file. Herdr's own Files and Changes, the browser and the terminal-browser draw no header
+of cockpit's, so there the activity bar's button does it.
 
 **The box** carries what the agent may do and which model answers it, both read from the session and set on it:
 `+` for a file, the permission mode, where it is, the model, and send. `/` completes the agent's own commands and
@@ -1854,6 +1871,18 @@ stretch of skips: it keeps the first skip's id).
 - **Drawing** (`plot.js`): a chart block's model is `{kind: line|area|bar|donut, labels, series, stacked, percent,
   horizontal, show_values}`; `Chart` picks the plot (axes, stacks, areas), `Rows` (horizontal bars with their values
   written) or `Donut` (six slices, then "Other"). A `stats` block draws its items as `StatTile`s with `Figures`.
+- **Diagrams** (flow and Mermaid flowcharts, sequence charts, the blueprint) sit in one zoomable, pannable viewport,
+  `ZoomPan` in `diagram.js` with its arithmetic in `zoompan.js`: as tall as the diagram fitted to the card's width,
+  capped by the pane's height (taller in the full panel). A drag pans it (a press counts as a click on a box until it
+  moves 4px); ⌘ or ⌃ with the wheel, or a trackpad pinch, zooms about the pointer, a plain wheel scrolls the page past
+  it; the corner toolbar's − / zoom% / + zoom about the centre and Fit fits it both ways again. With the block in focus,
+  `+`/`=` and `-` zoom and `0` fits (`f` too on a blueprint); a chart's own `+`/`-`/`0` zoom its window of rows only
+  while the chart is in focus. The zoom runs from 0.2x to 4x; Fit never draws a diagram larger than its own size nor
+  below its floor (0.45x for flowcharts, 0.5x for sequence charts, 0.3x for a blueprint). Each block's zoom and pan are
+  kept per view and block place and type (`viewportKey`), so a rewrite of the view (a box marked done, a label
+  reworded) keeps them; only a turn of the layout's direction (a wide chart turned top to bottom in a narrow pane) fits
+  again. A block that leaves its view drops its state, the 200 drawn latest are kept, and a zoomed view is pulled back
+  inside a box that shrank (the panel narrowed, the full panel left).
 - **The show tool in app mode** (the plugin's side): split the agent's pane with `pane.split {direction, pane, mod:
   "cockpit", props: {app: "show", name}}`, keep `{pane, terminal}` in `<name>.app` and write `terminal:
   $HC_TERMINAL_ID` into the spec. A session cockpit drives has no terminal: it runs with `COCKPIT_SESSION_KEY` (its
@@ -1866,9 +1895,10 @@ stretch of skips: it keeps the first skip's id).
   `~/.cache/cockpit/show/<name>.mmd`: the show call removes that file so the call's text shows, then the agent keeps
   the plan current by writing the whole flowchart there (the plugin allows Write/Edit on those files without a
   prompt). The hub watches the folder, so each save rebuilds the view: its model carries `text` (the file's, else the
-  call's), `file` and `updated` (the file's mtime, ms). The app draws a header (title, "updated 2m ago", done count,
-  Fit / − / zoom% / +), a done / in progress / to do legend with a progress bar and the diagram on a dot grid; a click
-  on a box (or the palette's "Ask for a change", or `cockpit.show:ask:<block>:<box id>`) opens a composer, sent as
+  call's), `file` and `updated` (the file's mtime, ms). The app draws a header (title, "updated 2m ago", done count),
+  a done / in progress / to do legend with a progress bar and the diagram on a dot grid, in the diagrams' viewport (see
+  Diagrams); a click on a box (or the palette's "Ask for a change", or `cockpit.show:ask:<block>:<box id>`) opens a
+  composer, sent as
   `show answer [name, n, "blueprint", {node, label, text}, label]`, which reaches the session as "In the blueprint,
   about «label» (box id): text". The herdr TUI pane draws the file's flowchart like a mermaid block, without clicks.
 - **`review`** (`{app: "review"}`, or `{repo, terminal, scope}`): the followed agent's repo (the focused terminal's, or

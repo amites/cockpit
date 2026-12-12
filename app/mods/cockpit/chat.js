@@ -2,7 +2,7 @@
 // what you said, one folded row for everything the agent did, the answer under a rule, and the box you answer in.
 
 import { div, image } from "gpui-kit";
-import { h_flex, v_flex, Scrollbar, Input, InputState, TextView } from "gpui-base";
+import { h_flex, v_flex, Scrollbar, TextView } from "gpui-base";
 import { CodeBlocks, segments } from "./codeblock.js";
 import * as base from "gpui-base";
 
@@ -19,18 +19,19 @@ import { inFront } from "./front.js";
 import { CHAT_SUBJECT, CHAT_PIN, CHAT_ASK, pinChat, frontAgent } from "./screens.js";
 import { childTerminals } from "./fleet.js";
 import { followInReview } from "./review.js";
-import { showWhere } from "./projects.js";
+import { showWhere, markdownBox } from "./projects.js";
+import { ChatBox } from "./chatbox.js";
 import { windowsWords, forAccount } from "./usage.js";
 import { Started } from "./doctor.js";
 import { ChatStart } from "./chatstart.js";
-import { shiftEnter, nestEdit } from "./chat-lists.js";
+import { shiftEnter, nestEdit, newLineAt } from "./chat-lists.js";
 import { modelName, pickChips, modeOf, modeChoices, unaskedModes, asksLess, nextMode } from "./picks.js";
 import { statusMark } from "./chat-top.js";
 import { hint, keyText, panelFollows } from "./commands.js";
 import { pasteImage, thumbnail, IMAGE_LINE } from "./paste.js";
 import { linkify, imagesIn, pathOf, fileAndLine, expand, candidates } from "./textlinks.js";
 import { openCode } from "./code.js";
-import { TOOK, boxTakesBack } from "./browser.js";
+import { TOOK, boxTakesBack, focusHeld } from "./browser.js";
 import { tokens, TEXT, RADIUS, Icon, Spinner, Chip, Empty, Card, Button, HubDown, openMenu, AgentLogo, dur } from "./ui.js";
 import { NEXT_KEYS, NextSteps, nextKey, nextShown } from "./next-steps.js";
 
@@ -83,12 +84,13 @@ export function chatBindings() {
  * The chat's key context: a flag for each key it has a use for now, so any other key, or one it has nothing to do with,
  * keeps doing what it does elsewhere. Behind another screen, or while it does not hold the keyboard, the chat takes none.
  */
-export function chatContext({ front = true, holds = true, hints = false, question = false, live = false, closes = false, confirm = false, next = false, dialog = false } = {}) {
+export function chatContext({ front = true, holds = true, hints = false, question = false, live = false, closes = false, confirm = false, next = false, dialog = false, indents = false } = {}) {
   const flags = [];
   // A popup over the chat (the palette, a menu) has the keyboard: its keys are its own.
   if (!holds) return "CockpitChat";
-  if (front && !confirm && (hints || question || dialog)) flags.push(OWN_KEYS.tab);
-  if (front && !confirm && live) flags.push(OWN_KEYS["shift-tab"]);
+  // A box that would indent on Tab (the Markdown editor) never does: Tab and ⇧Tab keep their chat meanings, else move focus.
+  if (front && (indents || (!confirm && (hints || question || dialog)))) flags.push(OWN_KEYS.tab);
+  if (front && (indents || (!confirm && live))) flags.push(OWN_KEYS["shift-tab"]);
   if ((front && (hints || closes || next || dialog)) || confirm) flags.push(OWN_KEYS.escape);
   // The arrows move through what the terminal shows, while it shows a dialog or completes a command.
   if (front && !confirm && dialog) flags.push(...DIALOG_KEYS.map((key) => OWN_KEYS[key]));
@@ -391,12 +393,10 @@ export default class Chat {
     // With no agent to read, the box starts work (chatstart.js).
     this.starter = new ChatStart();
     // Several lines: ⏎ sends (the chat's own binding), ⇧⏎ starts a new line; the box grows to eight of them.
-    // A Herdr older than its multi-line box gets the one-line box rather than no chat at all.
-    const placeholder = "Ask anything, @ to mention files, / for commands";
-    // The state and the widget come together: a Herdr with only one of them gets the one-line box.
-    this.multiLine = Boolean(base.Textarea && base.TextareaState);
-    this.input = this.multiLine ? base.TextareaState.new({ placeholder, rows: 1 }) : InputState.new({ placeholder });
-    this.input.set_auto_grow?.(1, 8);
+    // A Herdr older than its multi-line box gets the one-line box rather than no chat at all; `chat.markdownBox`
+    // makes it Herdr's Editor coloring Markdown (chatbox.js).
+    this.input = new ChatBox({ markdown: markdownBox() });
+    this.multiLine = this.input.multiLine;
     // The box says "submit" for ⏎ and ⇧⏎ alike, after its new line: ⏎ sends (the new line it put in taken out), ⇧⏎
     // keeps the new line. The chat's own ⏎ binding sends first where it holds the keys; what is left then is nothing.
     this.input.on("submit", (e, cx) => this.submitted(e, cx));
@@ -424,6 +424,8 @@ export default class Chat {
         this.inFrontNow(cx);
         this.asked(cx);
         this.keepBox();
+        // The setting or the theme changed: the box is made again with its text and cursor.
+        if (this.input.sync?.(markdownBox())) cx.notify();
         // With no agent to read, the box is Start work: what it holds is planned on this clock.
         if (this.value && !this.row() && !this.session()) this.starter.sync(this.input.value(), cx);
         await hub.sleep(cx, 400);
@@ -455,6 +457,8 @@ export default class Chat {
    * focused pane's, else the one in the tab in front). A tab no agent runs in has none: the chat is empty there.
    */
   wanted() {
+    // A focus a browser took, and cockpit gives back, keeps the subject and its pin where the person was.
+    if (this.target !== undefined && focusHeld()) return this.target;
     const here = this.inView();
     const focus = focused();
     let pinned = shared(CHAT_PIN);
@@ -1385,7 +1389,11 @@ export default class Chat {
     const before = this.listText ?? "";
     this.listText = text;
     const at = this.input.selected_range?.()?.end;
-    if (at !== undefined) this.listEdit(nestEdit(before, text, at));
+    if (at === undefined) return;
+    // The Editor may not say "submit" for ⇧⏎: its new line, seen here, continues the list the same way. ⏎ never reaches
+    // the Editor (the chat's binding sends first), and a ⇧⏎ the submit already continued leaves nothing for this to do.
+    if (this.input.kind === "editor" && newLineAt(before, text, at)) return this.listEdit(shiftEnter(text, at));
+    this.listEdit(nestEdit(before, text, at));
   }
 
   /** The box's own submit: ⏎ sends what is typed without the new line the box just put in; ⇧⏎ continues a list or is a new line. */
@@ -2928,7 +2936,7 @@ export default class Chat {
             for (const path of e.paths ?? []) this.attach(path, cx);
             cx.notify();
           })
-          .child(div().w_full().min_h(46).child((this.multiLine ? base.Textarea : Input).new(this.input).w_full().text_size(TEXT.base).text_color(k.foreground)))
+          .child(div().w_full().min_h(46).child(this.input.element(k)))
           .child(
             h_flex()
               .w_full()
@@ -3113,6 +3121,8 @@ export default class Chat {
           dialog: Boolean(this.dialog()) || this.hints().kind === "mirror",
           question: Boolean(row && this.model.shown(row)),
           live: Boolean(live),
+          // Only while the Markdown box has the keyboard: elsewhere (the card, a button) Tab moves focus as it always did.
+          indents: this.input.indents === true && this.boxFocused === true,
           closes: Boolean(this.ending || this.handing || this.stoppable()),
           confirm: Boolean(this.confirm),
           next: this.nextKeys(),

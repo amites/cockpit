@@ -8,6 +8,7 @@ import { props, nextCommand } from "herdr";
 import { askAfterUpdate } from "./update.js";
 import { enter, leave, front } from "./front.js";
 import { unkey, testKeys } from "./person.js";
+import { noteAct } from "./waiting.js";
 import { VIEWS } from "./views.js";
 import { APP } from "./mod.js";
 import Placeholder from "./placeholder.js";
@@ -42,6 +43,8 @@ export default class Cockpit extends View {
         // A menu, the palette or a click sends its command with a one-time key (person.js): the view gets it apart, and
         // a command without one only navigates.
         const { command, key } = unkey(await nextCommand());
+        // A command the person sent (a menu, the palette, a click) makes the focus change it brings theirs.
+        if (key) noteAct();
         // `cockpit.key:<keystroke>` presses a key in the view in front, for tests driving the window from a shell, and
         // only in a sandbox started with COCKPIT_TEST_KEYS=1 in its own environment: elsewhere a key from outside
         // answers and confirms nothing. It is marked as pressed from outside, and the chat's digits ignore it.

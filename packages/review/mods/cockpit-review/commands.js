@@ -18,6 +18,7 @@ import { openMenu } from "./ui.js";
 import { undoToast } from "./agentsui.js";
 import { projectPanels } from "./projects.js";
 import { extraPanels } from "./extras.js";
+import { isFull } from "./panel-full.js";
 import { MOD } from "./mod.js";
 import { GROUP_SCREENS, GROUP_APPS, SELECTED, selection } from "./groups.js";
 
@@ -94,6 +95,7 @@ export const CATALOGUE = [
   entry("cockpit.ticket", "This branch's ticket", "ticket", "This agent", "linear jira issue"),
   entry("cockpit.panel", "Side panel", "panel-right", "Side panel", "show review runbook files changes toggle"),
   entry("cockpit.panel-full", "Side panel: Full width", "maximize", "Side panel", "full window wide maximize expand review"),
+  entry("cockpit.panel-close", "Side panel: Close", "x", "Side panel", "close hide dismiss"),
   entry("cockpit.panel:show", "Side panel: Show", "layout", "Side panel", "charts tables diagrams"),
   entry("cockpit.panel:review", "Side panel: Review", "git-pull-request", "Side panel", "diff comments"),
   entry("cockpit.panel:runbook", "Side panel: Runbook", "book", "Side panel", "steps ticket"),
@@ -295,7 +297,7 @@ function fullWidths() {
 
 /** Whether the shown layout's side panel fills the work area: open, with the agent's view beside it hidden. */
 export function panelFull(tree) {
-  return panelOpen(tree) && Boolean(nodeOf("view", tree)?.hidden);
+  return isFull(nodeOf("panel", tree), nodeOf("view", tree));
 }
 
 /** Gives the agent's view back and the panel its width from before. */
@@ -700,6 +702,7 @@ const WINDOW = {
   panel: () => togglePanel(null),
   "panel:": (name) => togglePanel(name),
   "panel-full": () => togglePanelFull(),
+  "panel-close": () => closePanel(),
   "doc:": (name, _cx, ctx) => {
     openPanel("show");
     run(ctx.person ? keyed(`cockpit.show:go:${name}`) : `cockpit.show:go:${name}`);
