@@ -340,6 +340,19 @@ bar); floating on the root, the `queue` drawer (right edge, 44px peek, shown onl
 - **Bell** (`bell.js`): agents waiting, breathing; click = the longest waiting, hover = their questions, right-click =
   pick one. **Activity bar** (`activity.js`): the panel's children with badges from shared `badge.<name>` =
   `{count, tone}` (write it only when it changes); it adds its panels to `workspace.panels` so a space switch keeps them.
+  **Extra panels** (`extras.js`): config.json's `app.panels` lists other mods' views as tabs of the side panel, so a layout
+  never needs a hand edit (`cockpit app install` rewrites them):
+  `"app": {"panels": [{"id": "sessions", "mod": "sessions", "icon": "history", "label": "Sessions", "props": {…}, "key": "⌃⌘7"}]}`.
+  `id` and `mod` are lowercase words (letters, digits, dashes), the id one no node of either layout has; `icon` is a file of
+  `app/mods/cockpit/icons` without `.svg` (default `app-window`); `label` defaults to the id; `props` (an object) and `key`
+  (text, shown in the tooltip; bind it in keys.json to `cockpit.panel:<id>`) are optional. An invalid entry is skipped and
+  `cockpit doctor` warns (`install.panels`). Install adds `{id, type: "block", content: {mod, props}}` to the `panel-body`
+  stack of both layouts for each entry whose mod folder is in the Herdr app home's `mods/`, reports the others, and writes
+  the installed list as `panels` into cockpit.json, from where the activity bar reads it (every 5 s, on the copy's clock) and shows each tab after
+  its own, only where the shown layout has the node, with its `badge.<id>` and the same select; each id joins
+  `workspace.panels`. The layouts are written as real files (never through a link into the checkout), so installing again
+  adds nothing twice and a removed entry is gone (its id leaves `workspace.panels` too). A mod counts as installed with its `mod.json` and `main.js`; doctor warns about one without. `--watch` merges the panels into a layout it copies, and again when config.json or a folder of the home's `mods/` changes. `cockpit.panel:<id>`
+  and `togglePanelFull` work for them as for the built-in ones.
 - **Prompt queue** (`queue.js`, hub doc `queue`, view and actions `queue` from `cli/src/queue.rs`): the view is
   `{queues: {handle: [{id, text, at}]}, paused: {handle: {why, at}}, asleep: {handle: true}, drain, count}`, `asleep`
   naming the driven sessions that are paused or whose agent ended. On every look the poller offers
@@ -613,7 +626,9 @@ write checks first that HEAD has not moved and no `index.lock` is held. Its diff
 runs ripgrep (`git grep` where it is missing) as you type inside a repository, with case, whole words, patterns, globs
 to include and exclude and ignored files; results group by file, a click opens the match in a temporary tab, F4 steps
 through them. Replace all shows every change as a diff first and writes only once confirmed, leaving a match whose file
-moved since; the last replacement can be undone. Review follows the latest repository too, with the same pills.
+moved since; the last replacement can be undone. Review follows the latest repository too, with the same pills. The
+activity bar's maximize button (⌃⌘0, `cockpit.panel-full`) has the panel fill the work area, the agent's view hidden
+behind it, and gives the width back when pressed again or when the panel closes.
 
 **The box** carries what the agent may do and which model answers it, both read from the session and set on it:
 `+` for a file, the permission mode, where it is, the model, and send. `/` completes the agent's own commands and
@@ -1876,6 +1891,10 @@ stretch of skips: it keeps the first skip's id).
   `review:mode:diff|walk`, `review:submit`, `review:to` (the menu), `review:to:<handle|new>`, `review:branch` (the
   menu), `review:branch:<name>|<repo>` (taken by the copy reviewing that repo), `review:follow:<handle>`
   (empty: the focus again).
+  Draft comments and the files marked viewed (`v`, or the footer's Mark viewed on the cursor's file; a viewed file folds)
+  are kept per repository, scope and branch in shared `review.drafts` and `review.viewed` (`drafts.js`, the 40 latest
+  of each), so a reload, a scope switch or a restart puts them back; a file's mark goes once its diff changes. Sending or
+  clearing the comments drops their draft. Copy (`y`) puts the comments on the clipboard as Markdown, grouped by file.
   The herdr TUI's review space (`cockpit review`, `prefix+shift+c`) reads the same scopes with `review::read` and
   sends through the same actions, to the agent it follows or the one `T` picks for the worktree (a driven session, or a
   new agent through `start work`).
