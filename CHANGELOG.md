@@ -15,6 +15,8 @@ must be here first.
 - New: a group's to-do completes, reopens, adds, edits and moves tasks; moving or adding into a section that can start an
   agent (Ready for Claude by default) asks first, and the hub refuses it without that confirm
 - New: a request's `localPath` is where its review agent starts, with a prompt for hosts other than GitHub
+- New: every diagram in Documents (flowcharts, Mermaid, sequence charts, the blueprint) zooms and pans like a map: drag to pan, ⌘ and the wheel or a pinch to zoom about the pointer, and a corner toolbar with −, +, the zoom and Fit; `+`, `-` and `0` work on the diagram in focus
+- New: each side panel view's header has a button to fill the window with the panel and to bring it back to its size, the same toggle as ⌃⌘0 and the activity bar's
 
 ## 1.10.0 (2026-12-01)
 

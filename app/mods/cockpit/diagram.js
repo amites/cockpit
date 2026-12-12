@@ -5,9 +5,10 @@
 // and `layout.js` (MIT, Copyright (c) 2026 chappse6); see THIRD_PARTY_NOTICES.md.
 
 import { div, PathBuilder } from "gpui-kit";
-import { v_flex } from "gpui-base";
+import { h_flex, v_flex } from "gpui-base";
 import { settings } from "herdr";
-import { tokens, alpha, TEXT, RADIUS } from "./ui.js";
+import { tokens, alpha, TEXT, RADIUS, Button, followDrag } from "./ui.js";
+import { ZOOM, ZOOM_TIPS, shownView, applyZoom, zoomAt, panTo, pressOn, wheelFactor, settle, tapOnly } from "./zoompan.js";
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Mermaid flowchart subset → { title, dir, nodes: Map<id, node>, edges: [] }
@@ -687,6 +688,68 @@ export function Sequence(id, block, { scale = 1 } = {}) {
     .children(texts)
     .children(actors.map((a, i) => actor(a, i, 2)))
     .children(actors.map((a, i) => actor(a, i, h - HEAD + 4)));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A zoomable, pannable viewport for any diagram (zoompan.js has its arithmetic)
+
+/**
+ * `draw(scale, tap)` drawn into a clipped box `height` tall: a drag pans it, ⌘ (or ⌃) and the wheel or a pinch zoom about the
+ * pointer, the corner toolbar zooms about the centre or fits. `st` is the block's kept viewport state (`keptViewport`),
+ * `content` the drawing's size at scale 1, `width` the box's width until it is measured, `limits` the fit's {min, max}.
+ * `tap(fn)` wraps a click handler inside the drawing so the release ending a pan is not taken for a click.
+ */
+export function ZoomPan(id, st, { content, width, height, draw, limits = { min: ZOOM.min, max: 1 }, backdrop = null }) {
+  const k = tokens();
+  const z = Number(settings().zoom ?? 1) || 1;
+  st.content = content;
+  st.limits = limits;
+  st.box = { w: st.measured ?? width, h: height };
+  settle(st);
+  const view = shownView(st, content, st.box, limits);
+  const at = (e) => ({ x: e.position.x / z, y: e.position.y / z });
+  const under = (e) => (e.local_position ? { x: e.local_position.x / z, y: e.local_position.y / z } : { x: st.box.w / 2, y: st.box.h / 2 });
+  const panning = Boolean(st.drag?.moved);
+  const zoom = (action) => (_e, cx) => applyZoom(st, action) && cx.notify();
+  const bar = h_flex().id(`${id}-zoom`).absolute().top(6).right(6).gap(1).p(2).items_center().rounded(RADIUS.md).border_1().border_color(k.border).bg(alpha(k.background, 0.92)).shadow_sm()
+    // A press on the toolbar is a click on its buttons, never the start of a pan.
+    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .child(Button(`${id}-out`, { icon: "minus", size: "icon-sm", variant: "ghost", tooltip: ZOOM_TIPS.out, onClick: zoom("out") }))
+    .child(div().id(`${id}-pct`).w(40).flex_none().text_center().tooltip(ZOOM_TIPS.pan).font_family("JetBrains Mono").text_size(TEXT.xs).text_color(k.mutedFg).child(`${Math.round(view.scale * 100)}%`))
+    .child(Button(`${id}-in`, { icon: "plus", size: "icon-sm", variant: "ghost", tooltip: ZOOM_TIPS.in, onClick: zoom("in") }))
+    .child(Button(`${id}-fit`, { label: ZOOM_TIPS.fitLabel, size: "sm", variant: st.fit ? "secondary" : "ghost", tooltip: ZOOM_TIPS.fit, onClick: zoom("fit") }));
+  let box = div().id(id).relative().w_full().h(height).flex_none().overflow_hidden().rounded(RADIUS.md).border_1().border_color(k.border).bg(alpha(k.muted, 0.25))
+    .on_size_change((size, cx) => {
+      const w = size.width / z;
+      if (Math.abs(w - (st.measured ?? 0)) > 1) {
+        st.measured = w;
+        cx.notify();
+      }
+    })
+    .on_mouse_down("left", (e) => pressOn(st, at(e)))
+    .on_scroll_wheel((e, cx) => {
+      // A plain wheel scrolls the page past the diagram; with ⌘ or ⌃ held it zooms the diagram.
+      if (!e.modifiers?.platform && !e.modifiers?.control) return;
+      cx.stop_propagation();
+      if (zoomAt(st, wheelFactor(e.delta?.y), under(e))) cx.notify();
+    });
+  if (typeof box.on_pinch === "function") {
+    box = box.on_pinch((e, cx) => {
+      cx.stop_propagation();
+      if (zoomAt(st, 1 + Number(e.delta || 0), under(e))) cx.notify();
+    });
+  }
+  if (typeof box.cursor_grab === "function") box = panning ? box.cursor_grabbing() : box.cursor_grab();
+  box = followDrag(box, (e, cx) => panTo(st, at(e)) && cx.notify(), (cx) => {
+    if (!st.drag) return;
+    const moved = st.drag.moved;
+    st.drag = null;
+    if (moved) cx.notify();
+  });
+  return box
+    .when(Boolean(backdrop), (e) => e.child(backdrop))
+    .child(div().absolute().left(view.x).top(view.y).child(draw(view.scale, (fn) => tapOnly(st, fn))))
+    .child(bar);
 }
 
 /** A box `inner` wide drawn into a pane `room` wide: the scale that fits it, never above 1 nor under `min`. */

@@ -18,6 +18,7 @@ import { openMenu } from "./ui.js";
 import { undoToast } from "./agentsui.js";
 import { projectPanels } from "./projects.js";
 import { extraPanels } from "./extras.js";
+import { isFull } from "./panel-full.js";
 import { MOD } from "./mod.js";
 import { GROUP_SCREENS, GROUP_APPS, SELECTED, selection } from "./groups.js";
 
@@ -295,7 +296,7 @@ function fullWidths() {
 
 /** Whether the shown layout's side panel fills the work area: open, with the agent's view beside it hidden. */
 export function panelFull(tree) {
-  return panelOpen(tree) && Boolean(nodeOf("view", tree)?.hidden);
+  return isFull(nodeOf("panel", tree), nodeOf("view", tree));
 }
 
 /** Gives the agent's view back and the panel its width from before. */

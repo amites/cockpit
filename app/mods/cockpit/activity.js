@@ -13,6 +13,7 @@ import { panelChild } from "./commands.js";
 import { BROWSER, browserIn } from "./browser.js";
 import { WEB } from "./web.js";
 import { extraPanels, extraItems, readExtras, withoutGone } from "./extras.js";
+import { fullLook } from "./panel-full.js";
 
 const ITEMS = [
   { name: "show", icon: "layers", label: "Documents", key: "⌃⌘1" },
@@ -126,9 +127,9 @@ export default class Activity {
           .cursor_pointer()
           .text_color(full ? k.foreground : k.mutedFg)
           .hover((s) => s.text_color(k.foreground))
-          .tooltip(full ? "Back beside the agent  ⌃⌘0" : "Fill the work area  ⌃⌘0")
+          .tooltip(fullLook(full).tooltip)
           .on_click(() => togglePanelFull())
-          .child(Icon(full ? "minimize" : "maximize", { size: 16 })),
+          .child(Icon(fullLook(full).icon, { size: 16 })),
       )
       .child(
         h_flex()
