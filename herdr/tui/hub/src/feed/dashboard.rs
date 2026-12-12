@@ -10,9 +10,10 @@ use crate::value::list;
 
 const OLD_REVIEW_DAYS: i64 = 60;
 
-/// The inbox space's tokens: name and text, none to clear it; the mail count lives on the mail space's row.
-pub fn tokens(inbox: &Value, muted: &[String], archived: &[String], now_secs: i64) -> Vec<(&'static str, Option<String>)> {
-    let kept = |pr: &&Value| !archived.iter().any(|a| pr["url"] == a.as_str());
+/// The inbox space's tokens: name and text, none to clear it; the mail count lives on the mail space's row. The PRs
+/// archived or ignored (`hidden`, by URL) are not counted.
+pub fn tokens(inbox: &Value, muted: &[String], hidden: &[String], now_secs: i64) -> Vec<(&'static str, Option<String>)> {
+    let kept = |pr: &&Value| !hidden.iter().any(|a| pr["url"] == a.as_str());
     let fresh = |pr: &&Value| {
         pr["updatedAt"]
             .as_str()
@@ -45,10 +46,12 @@ pub fn report(config: &Config) {
     let muted: Vec<String> = cockpit_core::files::load(&cockpit_core::files::config_dir().join("muted.json"))
         .map(|m| list(&m).iter().filter_map(Value::as_str).map(str::to_string).collect())
         .unwrap_or_default();
-    let archived = cockpit_core::archived::load();
+    // Archived and ignored PRs alike leave the counts.
+    let mut hidden = cockpit_core::archived::load();
+    hidden.extend(cockpit_core::ignored::keys(&cockpit_core::ignored::load(), cockpit_core::ignored::KIND_PR));
     let now = chrono::Utc::now().timestamp();
     let spaces = crate::herdr::spaces();
-    send(&spaces, "inbox", &tokens(&store.get("inbox"), &muted, &archived, now), &INBOX);
+    send(&spaces, "inbox", &tokens(&store.get("inbox"), &muted, &hidden, now), &INBOX);
     send(&spaces, "mail", &[("mail", cockpit_connectors::mail::row_text(&store.get("mail")))], &MAIL);
 }
 

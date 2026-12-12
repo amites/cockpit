@@ -43,7 +43,7 @@ use crate::tree::{Paint, Tree};
 
 /// The documents' revision, the muted list's and start work's runs' times at the last rebuild, the 30 s period it fell in
 /// (the ages move every period), and where the worktrees stand.
-type Stamp = (u64, (Option<SystemTime>, Option<SystemTime>), u64, Option<SystemTime>, u64);
+type Stamp = (u64, (Option<SystemTime>, Option<SystemTime>, Option<SystemTime>), u64, Option<SystemTime>, u64);
 
 /// The tag a batch's queued calls come back with.
 const QUEUED: &str = "queued";
@@ -229,8 +229,8 @@ impl App {
 
     fn stamp(&self) -> Stamp {
         let changed = |path: std::path::PathBuf| std::fs::metadata(path).and_then(|m| m.modified()).ok();
-        // A repo muted or a PR archived elsewhere (the app, another inbox) shows here at the next tick.
-        let muted = (changed(files::config_dir().join("muted.json")), changed(crate::archive::path()));
+        // A repo muted or a PR archived or ignored elsewhere (the app, another inbox) shows here at the next tick.
+        let muted = (changed(files::config_dir().join("muted.json")), changed(crate::archive::path()), changed(crate::archive::ignored_path()));
         let starts = std::fs::metadata(files::cache().join("start-runs.json")).and_then(|m| m.modified()).ok();
         (self.docs.as_ref().map_or(0, |d| d.revision), muted, period(), starts, worktrees_seen())
     }

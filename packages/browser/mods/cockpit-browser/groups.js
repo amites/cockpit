@@ -15,6 +15,9 @@ export const SELECTED = (app) => `cockpit.group.${app}`;
 /** The shared selection a click on a group space writes: what the group screen follows. */
 export const selection = (space) => ({ id: space.group, name: space.groupName, confirm: space.confirm });
 
+/** The selection a group's tab entry (the hub's `tabs` list) writes: what the group to-do screen follows. */
+export { selectionFromTab } from "./tabs.js";
+
 /** Whether two selections name the same group (a changed name or confirm list is the same group). */
 export const sameGroup = (a, b) => (a?.id ?? null) === (b?.id ?? null);
 

@@ -3,10 +3,10 @@ import { readFile, readdir } from "node:fs/promises";
 import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 import { test } from "node:test";
 
-/** inbox.js with every native import stubbed: only the cleanup's own logic runs. */
-async function load() {
+/** inbox.js with every native import stubbed: only the cleanup's own logic runs. `shared` answers the shared state reads. */
+async function load(shared = () => "cockpit", written = []) {
   const context = createContext({ console });
-  const imports = { herdr: { shared: () => "cockpit", settings: () => ({}) }, net: { default: {} } };
+  const imports = { herdr: { shared, setShared: (k, v) => written.push([k, v]), settings: () => ({}) }, net: { default: {} } };
   const sources = new Map(), modules = new Map();
   const folder = new URL("../mods/cockpit/", import.meta.url);
   for (const name of await readdir(folder)) {
@@ -140,4 +140,35 @@ test("a merged session's worktree is asked about as ending its session first", a
   assert.deepEqual([box.dialog.title, box.dialog.description, box.dialog.confirm], ["Remove this worktree?", "session on merged api me/x: ends the session in it, then deletes its folder; its branch too once git counts it merged.", "remove"]);
   await box.dialog.run(cx());
   assert.deepEqual(plain(calls), [["close_space", ["w7", "merged api me/x", true], "close-w7"]]);
+});
+
+test("a tab switch asks the hub for that tab's rows, and a legacy group screen keeps its source", async () => {
+  const state = { "cockpit.inbox.tab": null };
+  const written = [];
+  const Inbox = await load((key) => state[key], written);
+  const box = Object.create(Inbox.prototype);
+  const asked = [];
+  Object.assign(box, {
+    tab: null, source: null, group: "feature", model: { tabs: [{ id: "all" }, { id: "github" }, { id: "group:acme" }, { id: "archived" }] },
+    picked: new Set(), seenNow: new Set(), details: new Map(), filter: "", search: { set_value() {} },
+    subscribe() { asked.push(plain(this.viewArgs())); },
+  });
+  assert.deepEqual(plain(box.viewArgs()), { group: "feature" }, "no tab picked: the hub's own default");
+  assert.equal(box.activeTab(), "github", "the strip shows the GitHub tab for that default");
+  // Picking a tab shares it and resubscribes with it.
+  state["cockpit.inbox.tab"] = "group:acme";
+  box.setTab("group:acme", cx());
+  assert.deepEqual(written, [["cockpit.inbox.tab", "group:acme"]]);
+  assert.deepEqual(asked, [{ group: "feature", tab: "group:acme" }]);
+  assert.equal(box.model, null, "the rows of the other tab are not shown while the new ones load");
+  // The same tab again asks nothing more; another tab changed elsewhere (the sidebar, a command) is followed.
+  box.followTab(cx());
+  assert.equal(asked.length, 1);
+  state["cockpit.inbox.tab"] = "archived";
+  box.followTab(cx());
+  assert.deepEqual(asked.at(-1), { group: "feature", tab: "archived" });
+  // A legacy group screen follows its source alone, whatever tab is shared.
+  box.source = "acme";
+  assert.deepEqual(plain(box.viewArgs()), { group: "feature", source: "acme" });
+  assert.equal(box.pickedTab(), null);
 });

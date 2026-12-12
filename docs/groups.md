@@ -1,13 +1,20 @@
 # Project groups
 
 A project group is a folder of your work (a client, a product) whose merge requests and tasks live somewhere other than
-GitHub and your `todo.md`. For example, a GitLab group under one identity and a Todoist board. Each group gets:
+GitHub and your `todo.md`. For example, a GitLab group under one identity and a Todoist board. Each group gets, with no
+space of its own:
 
-- **an inbox space**: the requests asking for your review, yours (authored or assigned), and yours merged lately. You can
-  mark a request ready or draft, or start an agent reviewing it in its local checkout.
-- **a to-do space**: the group's tasks by project and section. You can complete, reopen, add, edit and move them.
-  Moving or adding a task into a section that can start an agent (**Ready for Claude** by default) asks first, and
-  the hub refuses it without that confirm.
+- **an Inbox tab** (a group with `code`): the requests asking for your review, yours (authored or assigned), and yours
+  merged lately. You can mark a request ready or draft, or start an agent reviewing it in its local checkout. The
+  Inbox's **All** tab lists GitHub's rows and every group's together, each tagged with its source.
+- **a To-do tab** (a group with `todo`): the group's tasks by project and section. You can complete, reopen, add, edit
+  and move them. Moving or adding a task into a section that can start an agent (**Ready for Claude** by default)
+  asks first, and the hub refuses it without that confirm.
+
+The Inbox's tabs are All, GitHub, one per group, Archived; the To-do's are To-do (`todo.md`), one per group, Archived.
+Pick one with `1`-`9`, `{` and `}`, or a click; counts show on the tabs. `a` archives a request until it closes, and
+`i` ignores a request, a `todo.md` item or a group task for good; both wait on the Archived tab, which says which and
+restores either (`u`). Ignoring a `todo.md` item is by its text: editing the text of an ignored item un-ignores it.
 
 Groups never mix. Each one reads with its own tools, in its own folder, so with its own credentials. One group failing
 shows on that group's chip alone, and GitHub's inbox and `todo.md` are untouched by any of it.
@@ -32,12 +39,14 @@ shows on that group's chip alone, and GitHub's inbox and `todo.md` are untouched
                          "update":   {"args": ["update", "--task={key}", "--content={text}", "--due={due}"]},
                          "move":     {"args": ["move", "--task={key}", "--section-id={sectionId}", "--project-id={projectId}"]} } } }
 ],
-"spaces": ["inbox", "to-do",
-  { "name": "acme", "app": "inbox", "group": "acme", "cwd": "~/work/acme" },
-  { "name": "acme-todo", "app": "todo", "group": "acme", "cwd": "~/work/acme" }]
+"spaces": ["inbox", "to-do"]
 ```
 
-- `id`: letters, digits, `-` and `_`. It names the group in its spaces and the `groups` document.
+A group needs no entry in `spaces`: the Inbox and To-do spaces hold every group's tab. A space entry of the older form,
+`{ "name": "acme", "app": "inbox", "group": "acme" }` (`app` `inbox` or `todo`), still works: it adds no button of its
+own, but it pins the Inbox or To-do button when that is not pinned already.
+
+- `id`: letters, digits, `-` and `_`. It names the group in its tab and the `groups` document.
 - `cwd`: the folder each script runs in, unless the section names its own `cwd`.
 - `every`: seconds between reads (default 60, at least 15).
 - `code` or `todo` with `enabled: false`, or the group with `enabled: false`, is left out.

@@ -83,8 +83,9 @@ fn groups_read_through_their_scripts_and_act_through_them() {
     let hub = Hub::start(&sandbox, &[("COCKPIT_HUB_FEED", "on")]);
     hub.request(&json!({"op": "ping"}));
 
-    let doc = wait_for(&cache.join("groups.json"), |v| v["acme"]["fresh"]["code"]["at"].is_number() && v["acme"]["fresh"]["todo"]["at"].is_number()
-        && v["beta"]["fresh"]["code"]["error"].is_string());
+    let doc = wait_for(&cache.join("groups.json"), |v| {
+        v["acme"]["fresh"]["code"]["at"].is_number() && v["acme"]["fresh"]["todo"]["at"].is_number() && v["beta"]["fresh"]["code"]["error"].is_string()
+    });
     let pr = &doc["acme"]["direct"][0];
     assert_eq!((&pr["number"], &pr["group"], &pr["slug"], &pr["isDraft"]), (&json!(7), &json!("acme"), &json!("acme/api"), &json!(true)));
     assert_eq!(pr["localPath"], "/work/acme/api");

@@ -1,5 +1,6 @@
-//! The PRs set aside (`cockpit_core::archived`): an archived PR leaves the inbox's sections and counts, and waits under
-//! Archived while the code host still lists it as open.
+//! The PRs set aside: archived ones (`cockpit_core::archived`) and ignored ones (`cockpit_core::ignored`) leave the
+//! inbox's sections and counts. An archived PR waits under Archived while the code host still lists it as open; an
+//! ignored one is listed there from its entry until it is restored.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -12,6 +13,10 @@ pub const LISTS: [&str; 4] = ["direct", "team", "botPrs", "mine"];
 pub const FROM: &str = "archivedFrom";
 /// The field an archived PR carries to say every list it came from, for `rejoin`.
 pub const IN: &str = "archivedIn";
+/// The field a PR taken out carries to say why: `ARCHIVED` or `IGNORED`.
+pub const HIDDEN_AS: &str = "hiddenAs";
+pub const ARCHIVED: &str = "archived";
+pub const IGNORED: &str = "ignored";
 
 /// Where the archived PRs' URLs are kept.
 pub fn path() -> PathBuf {
@@ -23,13 +28,30 @@ pub fn load() -> Vec<String> {
     cockpit_core::archived::load()
 }
 
-/// The inbox document without the archived PRs, and those PRs once each, marked with the lists they came from.
-pub fn split(data: Option<Value>, archived: &[String]) -> (Option<Value>, Vec<Value>) {
+/// Where the ignored entries are kept.
+pub fn ignored_path() -> PathBuf {
+    cockpit_core::ignored::path()
+}
+
+/// The ignored PRs' entries (`cockpit_core::ignored`, those of kind pr).
+pub fn load_ignored() -> Vec<Value> {
+    cockpit_core::ignored::of_kind(&cockpit_core::ignored::load(), cockpit_core::ignored::KIND_PR)
+}
+
+/// The URLs of these ignored entries.
+pub fn keys(ignored: &[Value]) -> Vec<String> {
+    ignored.iter().filter_map(|e| e["key"].as_str()).map(str::to_string).collect()
+}
+
+/// The inbox document without the archived and the ignored PRs, and those PRs once each, marked with the lists they
+/// came from and why they were taken out (`HIDDEN_AS`: ignored over archived).
+pub fn split(data: Option<Value>, archived: &[String], ignored: &[String]) -> (Option<Value>, Vec<Value>) {
     let Some(mut data) = data else { return (None, Vec::new()) };
-    if archived.is_empty() {
+    if archived.is_empty() && ignored.is_empty() {
         return (Some(data), Vec::new());
     }
-    let wanted: HashSet<&str> = archived.iter().map(String::as_str).collect();
+    let is_ignored: HashSet<&str> = ignored.iter().map(String::as_str).collect();
+    let wanted: HashSet<&str> = archived.iter().chain(ignored).map(String::as_str).collect();
     let mut taken = Vec::new();
     let mut seen = HashSet::new();
     for name in LISTS {
@@ -45,6 +67,7 @@ pub fn split(data: Option<Value>, archived: &[String]) -> (Option<Value>, Vec<Va
                 let mut item = item;
                 item[FROM] = Value::from(name);
                 item[IN] = Value::Array(vec![Value::from(name)]);
+                item[HIDDEN_AS] = Value::from(if is_ignored.contains(url.as_str()) { IGNORED } else { ARCHIVED });
                 taken.push(item);
             } else if let Some(first) = taken.iter_mut().find(|t| t["url"] == url.as_str()) {
                 first[IN].as_array_mut().expect("set when taken").push(Value::from(name));
@@ -87,7 +110,7 @@ mod tests {
             "https://github.com/acme/ui/pull/4".to_string(),
             "https://github.com/acme/gone/pull/9".to_string(),
         ];
-        let (kept, taken) = split(Some(data), &archived);
+        let (kept, taken) = split(Some(data), &archived, &[]);
         let kept = kept.expect("the document stays");
         let numbers = |name: &str| kept[name].as_array().unwrap().iter().map(|p| p["number"].as_u64().unwrap()).collect::<Vec<_>>();
         assert_eq!((numbers("direct"), numbers("team"), numbers("botPrs"), numbers("mine")), (vec![1], vec![3], vec![], vec![5]));
@@ -95,6 +118,7 @@ mod tests {
         let from: Vec<(u64, &str)> = taken.iter().map(|p| (p["number"].as_u64().unwrap(), p[FROM].as_str().unwrap())).collect();
         assert_eq!(from, [(2, "direct"), (4, "botPrs")], "one row each, from the first list it shows in; a closed one is simply not there");
         assert_eq!(taken[0][IN], json!(["direct", "mine"]), "it remembers every list it was in");
+        assert!(taken.iter().all(|p| p[HIDDEN_AS] == ARCHIVED));
         let back = rejoin(&kept, &taken);
         let urls = |name: &str| back[name].as_array().unwrap().iter().map(|p| p["number"].as_u64().unwrap()).collect::<Vec<_>>();
         assert_eq!((urls("direct"), urls("botPrs"), urls("mine")), (vec![1, 2], vec![4], vec![5, 2]), "back in each list it came from");
@@ -103,7 +127,18 @@ mod tests {
     #[test]
     fn nothing_archived_or_no_document_changes_nothing() {
         let data = json!({"direct": [pr("api", 1)]});
-        assert_eq!(split(Some(data.clone()), &[]), (Some(data), Vec::new()));
-        assert_eq!(split(None, &["x".to_string()]), (None, Vec::new()));
+        assert_eq!(split(Some(data.clone()), &[], &[]), (Some(data), Vec::new()));
+        assert_eq!(split(None, &["x".to_string()], &[]), (None, Vec::new()));
+    }
+
+    #[test]
+    fn ignored_prs_leave_the_lists_too_and_say_so() {
+        let data = json!({"direct": [pr("api", 1), pr("api", 2)], "mine": [pr("docs", 5)]});
+        let archived = ["https://github.com/acme/api/pull/1".to_string(), "https://github.com/acme/docs/pull/5".to_string()];
+        let ignored = ["https://github.com/acme/docs/pull/5".to_string(), "https://github.com/acme/api/pull/2".to_string()];
+        let (kept, taken) = split(Some(data), &archived, &ignored);
+        assert!(kept.unwrap()["direct"].as_array().unwrap().is_empty());
+        let why: Vec<(u64, &str)> = taken.iter().map(|p| (p["number"].as_u64().unwrap(), p[HIDDEN_AS].as_str().unwrap())).collect();
+        assert_eq!(why, [(1, "archived"), (2, "ignored"), (5, "ignored")], "ignored over archived");
     }
 }

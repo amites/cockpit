@@ -71,7 +71,13 @@ pub fn register() {
         build: cockpit_inbox::gui::view,
         act: cockpit_inbox::gui::act,
     });
-    views::register(Def { name: "todo", docs: &["inbox"], dirs: cockpit_todo::gui::dirs, build: cockpit_todo::gui::view, act: cockpit_todo::gui::act });
+    views::register(Def {
+        name: "todo",
+        docs: &["inbox", "groups"],
+        dirs: cockpit_todo::gui::dirs,
+        build: cockpit_todo::gui::view,
+        act: cockpit_todo::gui::act,
+    });
     views::register(Def { name: "palette", docs: &[], dirs: cockpit_palette::gui::dirs, build: cockpit_palette::gui::view, act: cockpit_palette::gui::act });
     // Start work's runs, step by step; their actions are the hub's own (`act start work|cancel|retry|dismiss`).
     views::register(Def { name: "start", docs: &[], dirs: Vec::new, build: cockpit_hub::start_view, act: |_, _| None });

@@ -1,4 +1,4 @@
-// A project group's to-do: the group's tasks from the hub's `groups` document, by project and section ("No section"
+// A project group's to-do: the group's tasks from the hub's `todo` view on the group's tab, by project and section ("No section"
 // first), completed, reopened, added, edited and moved through the hub's `task_*` actions. A move into a guarded
 // section (Ready for Claude by default), or an add into one, asks first and is sent armed only after a yes; the hub
 // refuses it without. The terminal's version is herdr/tui/todo/src/group.rs, and the rules are groups.js's. The
@@ -6,16 +6,16 @@
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState } from "gpui-base";
-import { shared } from "herdr";
+import { shared, setShared } from "herdr";
 import * as hub from "./hub.js";
 import { holds, MOVE_FIRST } from "./person.js";
+import { show } from "./screens.js";
 import { SELECTED, rows as buildRows, placeOf, targets, moveStep, addStep } from "./groups.js";
+import { TODO_TAB, groupTab, selectionFromTab, tabEntry, pickedBy, strip, todoScreenFor } from "./tabs.js";
 import {
   tokens, TEXT, RADIUS, Icon, Badge, Button, Checkbox, Kbd, ListRow, PageHeader, SearchField, TextField, KeyHints, Empty,
-  Skeleton, Toaster, Flashes, Scroller, Hover, alpha, HubDownBody, ChoiceKey,
+  Skeleton, Tabs, Toaster, Flashes, Scroller, Hover, alpha, HubDownBody, ChoiceKey,
 } from "./ui.js";
-
-const DOC = "groups";
 
 /** What `cockpit.group.todo` asks for when nothing was picked. */
 const NONE = "Pick a group in the sidebar";
@@ -26,6 +26,8 @@ export default class GroupTodo {
     this.name = null;
     this.confirm = [];
     this.group = null;
+    this.tabs = null;
+    this.sub = null;
     this.docSeen = false;
     this.status = "connecting";
     this.sel = null; // the selected task's key
@@ -51,11 +53,19 @@ export default class GroupTodo {
       this.handle.focus();
       cx.notify();
     });
+    this.follow(cx);
+  }
+
+  /** Follows the hub's `todo` view on this group's tab: its group, name, guarded sections and the strip's tabs. */
+  subscribe(cx) {
+    this.sub?.stop();
+    this.sub = null;
+    if (!this.id) return;
     this.sub = hub.subscribe(
       cx,
-      { docs: [DOC] },
+      { views: [{ name: "todo", args: { tab: groupTab(this.id) } }] },
       (m, cx) => {
-        if (m.doc === DOC) this.take(m.value, cx);
+        if (m.view === "todo") this.take(m.value, cx);
         cx.notify();
       },
       (state, cx) => {
@@ -63,7 +73,6 @@ export default class GroupTodo {
         cx.notify();
       },
     );
-    this.follow(cx);
   }
 
   close() {
@@ -83,13 +92,32 @@ export default class GroupTodo {
     this.sel = null;
     this.filter = "";
     this.search.set_value("");
-    this.group = this.doc && Object.hasOwn(this.doc, id) ? this.doc[id] : null;
+    this.group = null;
+    this.docSeen = false;
+    this.subscribe(cx);
     this.selectFirst();
     cx?.notify();
   }
 
   tick(cx) {
     this.follow(cx);
+  }
+
+  /** Picks a tab: a group's stays here on that group, any other hands over to the to-do screen. */
+  setTab(id, cx) {
+    setShared(TODO_TAB, id);
+    const entry = tabEntry(this.tabs, id);
+    const picked = selectionFromTab(entry);
+    if (picked) {
+      setShared(SELECTED("todo"), picked);
+      this.follow(cx);
+    } else show(todoScreenFor(id));
+    cx.notify();
+  }
+
+  /** Ignores a task: it leaves the group's list for the to-do's Archived tab until restored. */
+  ignore(cx, task = this.task()) {
+    if (task?.hide) cx.spawn(async (cx) => this.send(cx, "set_ignored", [task.hide, true]));
   }
 
   command(c, cx) {
@@ -101,10 +129,15 @@ export default class GroupTodo {
   // -------------------------------------------------------------------------------------------------------------------
   // The document
 
-  take(doc, cx) {
+  /** The `todo` view's answer for this group's tab: { tab, group, confirm, name, tabs }. */
+  take(value, cx) {
     const before = this.group;
-    this.doc = doc && typeof doc === "object" ? doc : {};
-    this.group = this.id && Object.hasOwn(this.doc, this.id) ? this.doc[this.id] : null;
+    if (Array.isArray(value?.tabs)) this.tabs = value.tabs;
+    // An answer for another tab is a stale one, from before the switch.
+    if (value?.tab && value.tab !== groupTab(this.id)) return;
+    if (typeof value?.name === "string" && value.name) this.name = value.name;
+    if (Array.isArray(value?.confirm)) this.confirm = value.confirm;
+    this.group = value?.group && typeof value.group === "object" ? value.group : null;
     this.docSeen = true;
     if (before && this.group) {
       const known = new Set((before.tasks ?? []).map((t) => t.key));
@@ -280,6 +313,9 @@ export default class GroupTodo {
       return true;
     }
     if (holds(this, e, ["space"])) return this.toasts.push(cx, MOVE_FIRST, { kind: "info" }), cx.notify(), true;
+    // 1-9 pick a tab by its place in the strip, { and } step through them.
+    const tab = this.id ? pickedBy(this.tabs, groupTab(this.id), k) : null;
+    if (tab) return this.setTab(tab, cx), true;
     switch (k) {
       case "j":
       case "down":
@@ -309,6 +345,9 @@ export default class GroupTodo {
         break;
       case "m":
         this.startMove(cx);
+        break;
+      case "i":
+        this.ignore(cx);
         break;
       case "o":
       case "enter":
@@ -353,6 +392,7 @@ export default class GroupTodo {
       actions: [
         t.url && Button(`gopen-${t.key}`, { icon: "external", variant: "ghost", size: "icon-sm", tooltip: "Open  o", onClick: (_e, cx) => this.openLink(cx, t) }),
         Button(`gedit-${t.key}`, { icon: "pencil", variant: "ghost", size: "icon-sm", tooltip: "Edit  e", onClick: (_e, cx) => this.startEdit(cx, t) }),
+        t.hide && Button(`gignore-${t.key}`, { icon: "eye-off", variant: "ghost", size: "icon-sm", tooltip: "Ignore  i", onClick: (_e, cx) => this.ignore(cx, t) }),
         Button(`gmove-${t.key}`, { icon: "arrow-right", variant: "ghost", size: "icon-sm", tooltip: "Move to a section  m", onClick: (_e, cx) => this.startMove(cx, t) }),
       ].filter(Boolean),
       onClick: (_e, cx) => {
@@ -375,7 +415,7 @@ export default class GroupTodo {
     if (!this.id) return Empty({ icon: "list-todo", title: NONE, description: "A group's to-do opens from its space in the sidebar." });
     if (!this.group) {
       if (this.status.startsWith("error")) return HubDownBody("gtodo-hub-down", this, this.status, k);
-      if (this.docSeen) return Empty({ icon: "list-todo", title: "No such group", description: `The hub has no group “${this.id}”: check the config's groups.` });
+      if (this.docSeen) return Empty({ icon: "list-todo", title: "No such group", description: `The hub has no group “${this.id}” with a to-do: check the config's groups.` });
       return v_flex().p(16).gap(10).children([0, 1, 2, 3, 4].map((i) => h_flex().gap(10).items_center().child(Skeleton({ w: 16, h: 16, radius: RADIUS.sm })).child(Skeleton({ w: 180 + ((i * 97) % 260) }))));
     }
     const list = this.rows();
@@ -501,6 +541,9 @@ export default class GroupTodo {
         }),
       )
       .when(Boolean(error), (e) => e.child(h_flex().mx(24).mt(12).px(12).py(8).flex_none().gap(8).items_center().rounded(RADIUS.md).bg(alpha(k.destructive, 0.1)).child(Icon("triangle-alert", { size: 13, color: k.destructive })).child(div().truncate().text_size(TEXT.sm).text_color(k.destructive).child(String(error)))))
+      .when(Boolean(this.tabs?.length && this.id), (e) =>
+        e.child(h_flex().px(24).pt(12).flex_none().child(Tabs("todo-tabs", { items: strip(this.tabs), value: groupTab(this.id), onChange: (v, cx) => this.setTab(v, cx) }))),
+      )
       .child(
         h_flex()
           .px(24)
@@ -522,7 +565,7 @@ export default class GroupTodo {
       )
       .child(v_flex().flex_1().min_h(0).px(16).child(this.body(k)))
       .child(this.textBar(k) ?? div())
-      .child(KeyHints([["j k", "move"], ["x", "done"], ["a", "add"], ["e", "edit"], ["m", "move"], ["o", "open"], ["/", "filter"], ["d", "done tasks"], ["r", "refresh"]]));
+      .child(KeyHints([["j k", "move"], ["x", "done"], ["a", "add"], ["e", "edit"], ["m", "move"], ["i", "ignore"], ["o", "open"], ["/", "filter"], ["d", "done tasks"], ["1-9", "tab"], ["r", "refresh"]]));
     const toasts = this.toasts.render();
     let out = toasts ? root.child(toasts) : root;
     const dialog = this.dialog(k);

@@ -15,7 +15,7 @@ import { option } from "./config.js";
 import { show, showWork, showPanes, screens, layoutName } from "./screens.js";
 import { togglePalette, openRecap, hint, keyFor, keyText, lend } from "./commands.js";
 import { inFront, windowHidden } from "./front.js";
-import { GROUP_APPS, SELECTED, selection, sameGroup } from "./groups.js";
+import { TODO_TAB, appSpaces, inFrontAs, todoScreenFor } from "./tabs.js";
 import { UpdateTag, pending as pendingUpdate } from "./update.js";
 import { SettingsLink } from "./doctor.js";
 import { openUsage, forAccount, rowInFront } from "./usage.js";
@@ -219,7 +219,7 @@ export default class Sidebar {
     setAgentOrder([...new Set(order)].filter((a) => !remote.has(a)));
 
     const navItem = (child, label, icon, count, command, tone, item = null) => {
-      const on = item?.group ? item.on : active === child;
+      const on = inFrontAs(child, active);
       return h_flex()
         .id(`nav-${child}`)
         .h(30)
@@ -261,20 +261,10 @@ export default class Sidebar {
         )
         .when(Boolean(count) && rail, (e) => e.child(div().absolute().top(4).right(6).size(7).rounded(4).bg(tone ?? k.ring)));
     };
-    const apps = this.spaces
-      .filter((s) => this.groupSpaces[s] || APPS[s])
-      .map((s) => {
-        const g = this.groupSpaces[s];
-        if (!g) return { ...APPS[s], child: APPS[s].child ?? s, command: `cockpit.go:${APPS[s].child ?? s}` };
-        // A group's space: its own screen per app, which follows the group the click wrote to shared state.
-        const screen = GROUP_APPS[g.app];
-        const picked = shared(SELECTED(g.app));
-        return { child: s, label: s, icon: g.icon ?? (g.app === "inbox" ? "inbox" : "list-todo"), command: null, screen, group: g, on: active === screen && sameGroup(picked, { id: g.group }) };
-      });
-    const goTo = (a) => {
-      if (a.group) setShared(SELECTED(a.group.app), selection(a.group));
-      show(a.screen ?? a.child);
-    };
+    // Inbox and To-do hold every group's rows as tabs: a group space only makes sure its app is shown.
+    const apps = appSpaces(this.spaces, this.groupSpaces, (s) => Boolean(APPS[s])).map((s) => ({ ...APPS[s], child: APPS[s].child ?? s, command: `cockpit.go:${APPS[s].child ?? s}` }));
+    // The To-do opens on the tab it was left on, which may be a group's own screen.
+    const goTo = (a) => show(a.child === "todo" ? todoScreenFor(shared(TODO_TAB)) : a.child);
     const badge = (child) => this.counts[child] ?? shared(`badge.${child}`) ?? null;
     const tone = (child) => { const t = badge(child)?.tone; return t ? k[t] ?? t : null; };
     const counts = countsOf(model.value);
@@ -334,11 +324,11 @@ export default class Sidebar {
       .when(rail, (e) =>
         e
           .children(lead.map((a) => navItem(a.child, a.label, a.icon, a.count, a.command, a.tone)))
-          .children(apps.map((a) => navItem(a.child, a.label, a.icon, a.group ? null : badge(a.child)?.count || null, a.command, a.group ? null : tone(a.child), a))),
+          .children(apps.map((a) => navItem(a.child, a.label, a.icon, badge(a.child)?.count || null, a.command, tone(a.child), a))),
       )
       .when(!rail, (e) =>
         e.child(
-          this.appStrip(k, active, [...lead, ...apps.map((a) => ({ ...a, count: a.group ? null : badge(a.child)?.count || null, tone: a.group ? null : tone(a.child) }))], goTo),
+          this.appStrip(k, active, [...lead, ...apps.map((a) => ({ ...a, count: badge(a.child)?.count || null, tone: tone(a.child) }))], goTo),
         ),
       )
       .child(div().h(1).my(8).bg(k.border))
@@ -365,7 +355,7 @@ export default class Sidebar {
       .bg(alpha(k.muted, 0.6))
       .children(
         items.map((a) => {
-          const on = a.group ? a.on : active === a.child;
+          const on = inFrontAs(a.child, active);
           // Home (and Needs) stay first; the pinned apps move by drag and drop, the config's order following.
           const movable = a.child !== "home" && a.child !== "needs";
           const d = this.appDrag;
@@ -425,6 +415,8 @@ export default class Sidebar {
 
   /** Moves a pinned app to where another one is, then saves the order and re-pins herdr's spaces to match. */
   moveApp(from, to) {
+    // An app a group space stands for is not pinned by its own name: there is no place to move it to.
+    if (!this.spaces.includes(from) || !this.spaces.includes(to)) return;
     const order = this.spaces.filter((s) => s !== from);
     const at = order.indexOf(to) + (this.spaces.indexOf(from) < this.spaces.indexOf(to) ? 1 : 0);
     order.splice(at, 0, from);

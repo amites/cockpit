@@ -20,7 +20,8 @@ import { projectPanels } from "./projects.js";
 import { extraPanels } from "./extras.js";
 import { isFull } from "./panel-full.js";
 import { MOD } from "./mod.js";
-import { GROUP_SCREENS, GROUP_APPS, SELECTED, selection } from "./groups.js";
+import { GROUP_SCREENS, GROUP_APPS, SELECTED } from "./groups.js";
+import { INBOX_TAB, TODO_TAB, SCREEN_INBOX, SCREEN_TODO, groupTab, todoScreenFor } from "./tabs.js";
 
 /** The view that runs the window's commands in each layout: always shown there, and only once. */
 export const RUNNER = { cockpit: "status", "cockpit-chat": "chat-top" };
@@ -676,18 +677,23 @@ function setAside(cx, person, back, named = null, wait = null) {
   });
 }
 
-/** Shows a project group's screen for `app:id`: the pinned space that names it, else nothing. */
-async function openGroup(arg) {
+/**
+ * Shows a project group's inbox or to-do for `app:id`: the group's tab of the Inbox or the To-do, picked in the shared
+ * state every screen follows. It needs no pinned space: the Inbox and To-do buttons hold every group.
+ */
+function openGroup(arg) {
   const [app, ...rest] = String(arg).split(":");
   const id = rest.join(":");
-  let pinned = null;
-  try {
-    pinned = await hub.pinnedConfig();
-  } catch {}
-  const found = Object.values(pinned?.groups ?? {}).find((g) => g.app === app && g.group === id);
-  if (!found) return;
-  setShared(SELECTED(app), selection(found));
-  show(GROUP_APPS[app]);
+  if (!id || !Object.hasOwn(GROUP_APPS, app)) return;
+  const tab = groupTab(id);
+  if (app === "inbox") {
+    setShared(INBOX_TAB, tab);
+    show(SCREEN_INBOX);
+    return;
+  }
+  setShared(TODO_TAB, tab);
+  setShared(SELECTED(app), { id });
+  show(todoScreenFor(tab));
 }
 
 /** The window's commands in both layouts; a name ending in ":" takes the rest of the command as its argument. */
@@ -708,9 +714,10 @@ const WINDOW = {
     run(ctx.person ? keyed(`cockpit.show:go:${name}`) : `cockpit.show:go:${name}`);
   },
   // `go:work` is where you deal with an agent in either layout: the panes in one, the chat in the other.
-  "go:": (child) => show(child === "work" ? screens().work : child),
-  // `group:<inbox|todo>:<group id>` shows that project group's inbox or to-do, as its pinned space in the sidebar does.
-  "group:": (arg, cx) => cx.spawn(async () => openGroup(arg)),
+  // `go:todo` lands on the tab last picked, as the sidebar's To-do button does: a group's opens the group to-do.
+  "go:": (child) => show(child === "work" ? screens().work : child === SCREEN_TODO ? todoScreenFor(shared(TODO_TAB)) : child),
+  // `group:<inbox|todo>:<group id>` shows that project group's inbox or to-do, as that group's tab of the Inbox or the To-do does.
+  "group:": (arg) => openGroup(arg),
   // `via:<screen>|<command>`: that screen first, then the command to its view (the palette's chat entries).
   "via:": (arg, cx, ctx) => handOn(arg.slice(0, arg.indexOf("|")), arg.slice(arg.indexOf("|") + 1), cx, ctx.person),
   // The agent in front leaves what needs you until it asks something new; `dismiss:back[:<terminal>]` brings it back.

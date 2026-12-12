@@ -240,3 +240,82 @@ test("a group space never takes a built-in space's name", async () => {
     spaces: [{ name: "inbox", app: "inbox", group: "acme" }, { name: "to-do", app: "todo", group: "acme" }, { name: "acme", app: "inbox", group: "acme" }] };
   assert.deepEqual(plain(Object.keys(groupSpaces(config))), ["acme"]);
 });
+
+const TABS = [
+  { id: "todo", label: "To-do", kind: "todo", count: 3 },
+  { id: "group:acme", label: "Acme", kind: "group", count: 5, confirm: ["Ready for Claude"] },
+  { id: "group:beta", label: "Beta", kind: "group", count: 2 },
+  { id: "archived", label: "Archived", kind: "archived", count: 1 },
+];
+
+test("the group to-do reads its group, name and guarded sections from the todo view on its tab", async () => {
+  const subscribed = [];
+  const hub = { request: async () => ({}), subscribe: (_cx, spec) => (subscribed.push(spec.views), { stop() {} }) };
+  const GroupTodo = (await load("./group-todo.js", { herdr: { shared: () => null } }, hub)).default;
+  const cx = { spawn: (fn) => fn(cx), notify() {} };
+  const v = Object.create(GroupTodo.prototype);
+  Object.assign(v, { id: "acme", name: null, confirm: [], group: null, docSeen: false, sel: null, showDone: false, filter: "", flashes: { start() {} } });
+  v.subscribe(cx);
+  assert.deepEqual(plain(subscribed), [[{ name: "todo", args: { tab: "group:acme" } }]]);
+  // An answer for another tab is a stale one.
+  v.take({ tab: "group:other", group: GROUP, tabs: TABS }, cx);
+  assert.equal(v.group, null);
+  v.take({ tab: "group:acme", group: GROUP, name: "Acme", confirm: ["Ready for Claude"], tabs: TABS }, cx);
+  assert.equal(v.group.tasks.length, 5);
+  assert.deepEqual([v.name, plain(v.confirm), v.docSeen, v.sel], ["Acme", ["Ready for Claude"], true, "t3"]);
+  assert.equal(v.tabs.length, 4);
+  // No group in the answer: nothing to show, and the screen says so.
+  v.take({ tab: "group:acme", tabs: TABS }, cx);
+  assert.equal(v.group, null);
+  assert.equal(v.docSeen, true);
+});
+
+test("a group task is ignored through its hide entry, and the tab keys pick the other tabs", async () => {
+  const sent = [];
+  const written = [];
+  const hub = { request: async (_op, fields) => (sent.push(fields), {}), subscribe: () => ({ stop() {} }) };
+  const GroupTodo = (await load("./group-todo.js", { herdr: { shared: () => null, setShared: (k, v) => written.push([k, v]), run() {} } }, hub)).default;
+  const cx = { spawn: (fn) => fn(cx), notify() {} };
+  const hide = { kind: "task", key: "task:acme:t1", source: "group:acme", sourceLabel: "Acme", title: "Fix quota" };
+  const v = Object.create(GroupTodo.prototype);
+  Object.assign(v, {
+    id: "acme", group: { ...plain(GROUP), tasks: plain(GROUP.tasks).map((t) => (t.key === "t1" ? { ...t, hide } : t)) }, confirm: [], mode: null, sel: "t1", showDone: false, filter: "",
+    tabs: TABS, toasts: { push() {} }, handle: { focus() {} }, follow() {},
+  });
+  v.key({ keystroke: "i" }, cx);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(plain(sent), [{ app: "todo", action: "set_ignored", args: [hide, true], armed: null }]);
+  // A task without an entry cannot be ignored.
+  sent.length = 0;
+  v.sel = "t2";
+  v.key({ keystroke: "i" }, cx);
+  assert.deepEqual(sent, []);
+  // Number keys and braces pick tabs by place: a group's stays here and writes the selection, another leaves.
+  assert.equal(v.key({ keystroke: "2" }, cx), false, "the tab in front is no change");
+  assert.equal(v.key({ keystroke: "3" }, cx), true);
+  assert.deepEqual(plain(written), [["cockpit.todo.tab", "group:beta"], ["cockpit.group.todo", { id: "beta", name: "Beta" }]]);
+  written.length = 0;
+  v.key({ keystroke: "1" }, cx);
+  assert.deepEqual(plain(written)[0], ["cockpit.todo.tab", "todo"]);
+});
+
+test("the sidebar shows Inbox and To-do for a built-in space or for a group space that stands for them", async () => {
+  const tabs = await import("../mods/cockpit/tabs.js");
+  const known = (s) => ["inbox", "to-do", "runbook"].includes(s);
+  const groups = { "Acme inbox": { app: "inbox" }, "Acme to-do": { app: "todo" }, "Plain to-do": { app: "todo" } };
+  // Only group spaces: Inbox and To-do stand in once each, where the first of them was.
+  assert.deepEqual(plain(tabs.appSpaces(["terminal", "Acme to-do", "runbook", "Acme inbox", "Plain to-do"], groups, known)), ["to-do", "runbook", "inbox"]);
+  // A built-in space and a group space for the same app: one button.
+  assert.deepEqual(plain(tabs.appSpaces(["inbox", "Acme inbox", "to-do"], groups, known)), ["inbox", "to-do"]);
+  // Nothing pinned that shows them: nothing shown.
+  assert.deepEqual(plain(tabs.appSpaces(["terminal"], groups, known)), []);
+  assert.deepEqual(plain(tabs.appSpaces(null, null, known)), []);
+  // Highlighting and the screen the To-do opens on.
+  assert.equal(tabs.inFrontAs("inbox", "group-inbox"), true);
+  assert.equal(tabs.inFrontAs("todo", "group-todo"), true);
+  assert.equal(tabs.inFrontAs("todo", "inbox"), false);
+  assert.equal(tabs.inFrontAs("runbook", "runbook"), true);
+  assert.equal(tabs.todoScreenFor("group:acme"), "group-todo");
+  assert.equal(tabs.todoScreenFor("archived"), "todo");
+  assert.equal(tabs.todoScreenFor(undefined), "todo");
+});

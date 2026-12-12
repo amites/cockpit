@@ -1383,6 +1383,21 @@ An archived PR (`a` on a review request or one of my PRs: `set_archived [url, tr
 `archived.json`) leaves every section and count, and waits in the folded `archived` section (rows of kind `archived`,
 `a` brings one back) while the code host still lists it as open; once it closes it is listed no more. A project group's
 inbox reads the same file.
+An ignored PR or MR (`i` on a row: `set_ignored [entry, true]`, the entry kept in the config folder's `ignored.json`)
+is hidden for good: unlike an archived one it does not come back when the PR closes, only when it is restored.
+
+*Tabs.* A `tab` argument picks what the view lists: `all` (GitHub's rows and every group's merge requests, each row's
+`item` carrying `source` and `sourceLabel`, "GitHub" or the group's name), `github`, `group:<id>` (one group's, as the
+legacy `source: <id>` does) or `archived`. It wins over `source`; with neither, the view is the GitHub inbox as before.
+Every build carries `tabs: [{id, label, kind: "all" | "github" | "group" | "archived", count}]` in the order All,
+GitHub (left out when no group reads code), the groups in config order, Archived; a count is the unique PR URLs left
+after hiding, and Archived's is the archived-and-open plus the ignored. Only `all` and `archived` tag rows with a
+source. The `archived` tab has two sections, `archived` and `ignored` (kind `ignored`, noted "ignored · <source>"),
+each row's `item.hidden` saying which, with a `restore` act (`u`) that calls `set_archived [url, false]` or
+`set_ignored [entry, false]`. Every PR and review row has an `ignore` act (`i`). The mod keeps the tab in the shared
+state `cockpit.inbox.tab` (the sidebar, the commands and the screen agree on it), draws ui.js's `Tabs` under the
+header from `tabs`, picks a tab with `1`-`9` or steps with `{` and `}`, and subscribes again with `{group, tab}` on a
+change. The legacy `group-inbox` screen (a pinned group space) still follows `source` and draws no strip.
 
 ```jsonc
 {
@@ -1424,6 +1439,7 @@ Actions (`hub.request("act", {app: "inbox", action, args, armed})`), positional 
 
 | Action | Args | Does |
 | --- | --- | --- |
+| `set_ignored` | `[entry \| key, bool]` | Hides a PR or MR for good (`true`) or restores it (`false`): `entry` is the row's `ignore` act's argument, `{kind, key, source, sourceLabel, title, ref?, url?, at}`; a bare key restores. The note says "ignored: listed under Archived until restored" or "back in the list". Not for an agent to call on a person's behalf |
 | `review` `rerun` `redeploy` `create_preview` `plan` `continue_ticket` `talk` `mark_done` `extend` `stop_preview` `close_space` `set_muted` `set_archived` `dismiss_brief` `request_refresh` `open_url` `details` | as the rows' `acts` give them | The TUI inbox's actions |
 | `fix_ci` | `[pr, ci run, "here" \| "new"]` (or `[pr url]`) | What to do first, then, fenced and labelled as data, the PR, its branch, the failing job, checks and tests (`failed_tests`) and the end of the failing jobs' logs of the PR's head commit (`ci_log`, at most 12 000 characters); a log it could not read is said so, the reason in the data. "here" goes to the agent working on the PR through its queue's `tell`, else to a new one on the branch (a new tab in a space open there); "new" to a new one off main. A second press while the log is fetched is refused |
 | `address_review` | `[pr]` | The PR's unresolved threads and its reviews' own words (`review_threads`), quoted as data, one JSON line per comment saying who wrote it and whether they collaborate on the repo, people's threads first and bots' comments left out unless `github.reviewBots` is true (a person's reply in a bot's thread stays). It goes to the agent working on the PR (the agents view's row on its URL, else on its branch, in its repo by owner and name) through its queue's `tell`; with none there, the first press asks and the second (or `address-<url>` armed) starts one on the branch. The TUI and Cockpit show it as `address review` (`F`), never the main action |
@@ -1698,6 +1714,27 @@ whose check did not run is left out. Categories: `tools`, `install`,
 - **The sidebar's and the drawer's link** ("Cockpit settings") reads the failing count from
   `shared("cockpit.doctor.failing")`, which every report read sets; a remote desk shows no link, and its chips and
   `⇧L`/`⇧R` do nothing.
+
+## View `todo` (the to-do tabs, both halves)
+
+The Markdown to-do's view, with tabs like the inbox's. Subscribe with `{name: "todo", args: {tab}}`; `tab` is `todo`
+(or no args: the `todo.md` list as before), `group:<id>` or `archived`. Every answer carries
+`tabs: [{id, label, kind: "todo" | "group" | "archived", count, confirm?}]`: To-do, one tab per group with a `todo`
+section, Archived.
+
+- `todo`: the list as it was, minus ignored items; each item gains `hide`, the entry `set_ignored` takes.
+- `group:<id>`: `{tab, group, confirm: [sections], name, tabs}`: `group` is the group's document (projects, sections,
+  tasks with `hide` on each, filtered of ignored ones), `confirm` the sections a move or add asks about first.
+- `archived`: `{tab, hidden: [entry], tabs}`: the ignored to-dos and tasks, each `{kind: "todo" | "task", key, source,
+  sourceLabel, title, at}`; restoring one is `act("todo", "set_ignored", [entry, false])`.
+
+`set_ignored [entry | key, bool]` is the same action as the inbox's. A `todo.md` item is keyed by its text without the
+date, so editing an ignored item's text un-ignores it (it is a new item); a Todoist task is keyed by group and task, so
+renaming it does not. The tab is the shared state `cockpit.todo.tab`; the To-do screen (`todo.js`) draws the list and the
+Archived tab, a group's tab opens the group to-do screen (`group-todo.js`), which subscribes to this view with
+`{tab: "group:<id>"}` and reads `value.group`, and the sidebar's To-do button opens the screen of the tab it was left on.
+`1`-`9` and `{` `}` pick tabs, `i` ignores the selection, `u` restores on the Archived tab. The terminal's to-do does not
+list ignored items yet.
 
 ## View `options` and the update's steps (`update.js`, both halves)
 

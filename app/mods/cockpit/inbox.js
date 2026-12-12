@@ -6,16 +6,17 @@
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState } from "gpui-base";
-import { settings, shared } from "herdr";
+import { settings, shared, setShared } from "herdr";
 import * as hub from "./hub.js";
 import { take, holds, MOVE_FIRST } from "./person.js";
 import { sharing } from "./feed.js";
 import { openStart as openStartDialog } from "./start.js";
 import { sourceOf } from "./startform.js";
+import { INBOX_TAB, TAB_GITHUB, current as currentTab, pickedBy, strip } from "./tabs.js";
 import {
   tokens, TEXT, RADIUS, Icon, Spinner, Badge, Button, PageHeader, SearchField, TextField, KeyHints, Empty,
   Skeleton, Command, Toaster, Flashes, Scroller, Hover, HoverCard, openMenu, alpha, Chip, Mono, ToneButton, Pills,
-  SegBar, Avatar, personColor, Separator, CountPill, Overline, HubDown, sourceKey, HubDownBody, ChoiceKey,
+  SegBar, Tabs, Avatar, personColor, Separator, CountPill, Overline, HubDown, sourceKey, HubDownBody, ChoiceKey,
 } from "./ui.js";
 
 // The agents view, followed once per window whichever copies ask (feed.js).
@@ -46,17 +47,19 @@ function bySort(model) {
   if (trees.length) out.push(section("cleanup", "To clean up", "folder-git", trees));
   const archived = keep("archived");
   if (archived) out.push(archived);
+  const ignored = keep("ignored");
+  if (ignored) out.push(ignored);
   return { ...model, sections: out };
 }
 
 const H = { heading: 52, pr: 34, ticket: 34, group: 30, line: 26, text: 32 };
-const KIND_NAME = { pr: ["PR", "PRs"], review: ["review request", "review requests"], ticket: ["ticket", "tickets"], alert: ["alert", "alerts"], brief: ["brief line", "brief lines"], muted: ["muted repo", "muted repos"], worktree: ["worktree", "worktrees"], archived: ["archived PR", "archived PRs"] };
+const KIND_NAME = { pr: ["PR", "PRs"], review: ["review request", "review requests"], ticket: ["ticket", "tickets"], alert: ["alert", "alerts"], brief: ["brief line", "brief lines"], muted: ["muted repo", "muted repos"], worktree: ["worktree", "worktrees"], archived: ["archived PR", "archived PRs"], ignored: ["ignored PR", "ignored PRs"] };
 const FRESH_MS = 120_000;
 /** The irreversible removal's label: the one action a kept worktree stays out of. */
 const REMOVE = "remove worktree";
 
-/** A row that is a pull request: one of mine, a review request, or one archived. */
-const isPrLike = (row) => row.kind === "pr" || row.kind === "review" || row.kind === "archived";
+/** A row that is a pull request: one of mine, a review request, or one archived or ignored. */
+const isPrLike = (row) => row.kind === "pr" || row.kind === "review" || row.kind === "archived" || row.kind === "ignored";
 const words = (q) => q.toLowerCase().split(/\s+/).filter(Boolean);
 const spansText = (spans) => (spans ?? []).map((s) => s.text ?? "").join(" ");
 
@@ -95,6 +98,8 @@ export default class Inbox {
     // A project group's inbox (group-inbox.js) names its group here: the hub then builds the model from that group's rows.
     this.source = null;
     this.sourceName = null;
+    // The tab in front (tabs.js), shared with the sidebar and the commands: none picked asks the hub for its default.
+    this.tab = this.pickedTab();
     this.sel = null;
     this.folds = new Map();
     this.unfolded = new Set();
@@ -146,7 +151,7 @@ export default class Inbox {
     this.sub?.stop();
     this.sub = following(
       cx,
-      { views: [{ name: "inbox", args: this.source ? { group: this.group, source: this.source } : { group: this.group } }, { name: "agents", args: {} }], focus: this.source ? null : "inbox" },
+      { views: [{ name: "inbox", args: this.viewArgs() }, { name: "agents", args: {} }], focus: this.source ? null : "inbox" },
       (m, cx) => {
         if (m.view === "inbox") this.take(m.value, cx);
         if (m.view === "agents") this.agents = m.value;
@@ -160,8 +165,50 @@ export default class Inbox {
     );
   }
 
+  /** The tab the shared state names, or null (a legacy group screen follows its group alone). */
+  pickedTab() {
+    if (this.source) return null;
+    const t = shared(INBOX_TAB);
+    return typeof t === "string" && t ? t : null;
+  }
+
+  /** The inbox view's arguments: the grouping, and the group's source (legacy) or the tab. */
+  viewArgs() {
+    if (this.source) return { group: this.group, source: this.source };
+    return this.tab ? { group: this.group, tab: this.tab } : { group: this.group };
+  }
+
+  /** The tab in front as the strip shows it. */
+  activeTab() {
+    return currentTab(this.model?.tabs, this.tab, TAB_GITHUB);
+  }
+
+  /** Follows the shared tab: a different one starts from nothing, as a fresh view would, and asks the hub for its rows. */
+  followTab(cx) {
+    const picked = this.pickedTab();
+    if (picked === (this.tab ?? null)) return;
+    this.tab = picked;
+    this.model = null;
+    this.looked = null;
+    this.sel = null;
+    this.picked.clear();
+    this.seenNow.clear();
+    this.details.clear();
+    this.filter = "";
+    this.search.set_value("");
+    this.subscribe(cx);
+  }
+
+  /** Picks a tab for every screen that follows it. */
+  setTab(id, cx) {
+    setShared(INBOX_TAB, id);
+    this.followTab(cx);
+    cx.notify();
+  }
+
   /** The header's source chips say an age: drawn again every 30 s while there are some (the copy's clock, main.js). */
   tick(cx, now) {
+    this.followTab(cx);
     if (!this.model?.sources?.length || now - (this.aged ?? 0) < 30_000) return;
     this.aged = now;
     cx.notify();
@@ -609,6 +656,7 @@ export default class Inbox {
   }
 
   command(c, cx, key = null) {
+    this.followTab(cx);
     if (c === "focus" || c === "show:inbox") {
       this.shown = true;
       this.handle.focus();
@@ -727,6 +775,9 @@ export default class Inbox {
     }
     if (sourceKey(e, this.model?.sources, cx, this)) return true;
     if (holds(this, e)) return this.toasts.push(cx, MOVE_FIRST, { kind: "info" }), cx.notify(), true;
+    // 1-9 pick a tab by its place in the strip, { and } step through them (a legacy group screen has no strip).
+    const tab = this.source ? null : pickedBy(this.model?.tabs, this.activeTab(), k);
+    if (tab) return this.setTab(tab, cx), true;
     const row = this.current();
     const picking = this.picked.size > 0;
     switch (k) {
@@ -1063,6 +1114,8 @@ export default class Inbox {
       .child(div().flex_1().min_w(0).truncate().text_color(c.title_tone === "dim" ? k.mutedFg : k.foreground).child(c.title))
       .when(row.kind === "review" && Boolean(it.isDirect), (e) => e.child(div().id(`you-${row.path}`).flex_none().tooltip("Asked of you").child(Icon("user", { size: 13, color: k.warning }))))
       .when(Boolean(trail), (e) => e.child(trail))
+      .when(Boolean(it.sourceLabel), (e) => e.child(Badge(it.sourceLabel, "outline", { id: `source-${row.path}` })))
+      .when(Boolean(it.hidden), (e) => e.child(Badge(it.hidden, "secondary", { id: `hidden-${row.path}` })))
       .child(div().w(36).flex_none().text_right().text_size(TEXT.xs).text_color(k.mutedFg).child(c.age ?? ""));
   }
 
@@ -1418,6 +1471,7 @@ export default class Inbox {
   }
 
   render(cx) {
+    this.followTab(cx);
     const k = tokens();
     const m = this.model;
     const narrow = (this.width ?? 1200) < 980;
@@ -1463,6 +1517,9 @@ export default class Inbox {
             Button("refresh", { icon: "refresh-cw", variant: "ghost", size: "icon", tooltip: "Refresh  R", onClick: (_e, cx) => this.refresh(cx) }),
           ],
         }),
+      )
+      .when(!this.source && Boolean(m?.tabs?.length), (e) =>
+        e.child(h_flex().px(24).pt(12).flex_none().child(Tabs("inbox-tabs", { items: strip(m.tabs), value: this.activeTab(), onChange: (v, cx) => this.setTab(v, cx) }))),
       )
       .when(this.status.startsWith("error") && Boolean(m), (e) => e.child(div().px(24).pb(8).child(HubDown("inbox-hub-down", this, this.status.replace(/^error: /, ""), k, { maxW: 100_000 }))))
       .when(Boolean(m?.errors?.length), (e) => e.child(this.errorsEl(m.errors, k)))
