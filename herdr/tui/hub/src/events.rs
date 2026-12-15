@@ -27,6 +27,19 @@ fn pr_name(pr: &Value) -> String {
     format!("{}#{}", s(pr, "repo"), pr["number"])
 }
 
+/// The events left once those about an archived PR (keyed by its URL) are dropped, but for its merge: an archived PR
+/// that lands is still news.
+pub fn without_archived(events: Vec<Value>, archived: &[String]) -> Vec<Value> {
+    let quiet = |e: &Value| e["kind"] != "merged" && e["key"].as_str().is_some_and(|key| archived.iter().any(|a| a == key));
+    events.into_iter().filter(|e| !quiet(e)).collect()
+}
+
+/// The events left once every one about an ignored PR (keyed by its URL) is dropped, its merge too: an ignored PR is
+/// news no more.
+pub fn without_ignored(events: Vec<Value>, ignored: &[String]) -> Vec<Value> {
+    events.into_iter().filter(|e| !e["key"].as_str().is_some_and(|key| ignored.iter().any(|i| i == key))).collect()
+}
+
 /// What changed between two versions of a document, the inbox telling which PR a CI run belongs to; nothing for a
 /// first version or another shape.
 pub fn of(doc: &str, before: &Value, after: &Value, inbox_doc: &Value) -> Vec<Value> {
@@ -284,6 +297,32 @@ mod tests {
             titles(&events),
             ["⏭ Review digest: Missed Sun 09:00: cockpit was not running then.", "❌ Review digest: Did not start: the folder /x does not exist."]
         );
+    }
+
+    #[test]
+    fn an_archived_pr_tells_nothing_but_its_merge() {
+        let url = "https://github.com/acme/docs/pull/4";
+        let events = vec![
+            event("inbox", "ci_failing", url, "🔴 CI failing: docs#4".into()),
+            event("inbox", "approved", url, "✅ Approved: docs#4".into()),
+            event("inbox", "merged", url, "🟣 Merged: docs#4".into()),
+            event("inbox", "approved", "https://github.com/acme/api/pull/1", "✅ Approved: api#1".into()),
+        ];
+        let kinds: Vec<(String, String)> =
+            without_archived(events, &[url.to_string()]).iter().map(|e| (s(e, "kind").to_string(), s(e, "key").to_string())).collect();
+        assert_eq!(kinds, [("merged".to_string(), url.to_string()), ("approved".to_string(), "https://github.com/acme/api/pull/1".to_string())]);
+    }
+
+    #[test]
+    fn an_ignored_pr_tells_nothing_not_even_its_merge() {
+        let url = "https://github.com/acme/docs/pull/4";
+        let events = vec![
+            event("inbox", "approved", url, "✅ Approved: docs#4".into()),
+            event("inbox", "merged", url, "🟣 Merged: docs#4".into()),
+            event("inbox", "approved", "https://github.com/acme/api/pull/1", "✅ Approved: api#1".into()),
+        ];
+        let keys: Vec<String> = without_ignored(events, &[url.to_string()]).iter().map(|e| s(e, "key").to_string()).collect();
+        assert_eq!(keys, ["https://github.com/acme/api/pull/1"]);
     }
 
     #[test]

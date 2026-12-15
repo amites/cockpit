@@ -1,12 +1,14 @@
-//! What one rebuild reads: the documents the hub pushes, the muted repos and Claude's spend per ticket, read once and
-//! handed to the model, so the model itself never touches a file and tests can feed it fixtures.
+//! What one rebuild reads: the documents the hub pushes, the muted repos, the archived and ignored PRs and Claude's spend
+//! per ticket, read once and handed to the model, so the model itself never touches a file and tests can feed it
+//! fixtures. Every PR carries the source it came from (`source`, `sourceLabel`): GitHub's, or a project group's.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use cockpit_agents::ledger;
-use cockpit_core::files;
+use cockpit_core::groups::Listed;
 use cockpit_core::hub::Docs;
+use cockpit_core::{files, groups, ignored};
 use serde_json::{Value, json};
 
 #[derive(Clone, Debug, Default)]
@@ -16,6 +18,11 @@ pub struct Inputs {
     pub ci: Value,
     pub brief: Option<Value>,
     pub muted: Vec<String>,
+    /// The archived and ignored PRs the code host still lists as open, each marked with the list it came from
+    /// (`archive::FROM`) and why it was taken out (`archive::HIDDEN_AS`); `data` holds them no more.
+    pub archived: Vec<Value>,
+    /// The ignored PRs' entries, open or not (`cockpit_core::ignored`).
+    pub ignored: Vec<Value>,
     /// What each ticket cost, in US dollars, summed over the sessions that worked on it.
     pub costs: HashMap<String, f64>,
     /// The linked worktrees of the repos: {path, repo, branch, changes}.
@@ -44,7 +51,62 @@ pub fn group() -> Option<String> {
 
 /// A group id as the config writes it: letters, digits, `-` and `_`.
 pub fn is_group_id(id: &str) -> bool {
-    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    groups::is_id(id)
+}
+
+/// The inbox document's lists of PRs, each row of which says its source.
+pub const PR_LISTS: [&str; 5] = ["direct", "team", "botPrs", "mine", "merged"];
+
+/// The document with each PR marked with its source and how that reads, unless it says one already.
+pub fn stamp(mut doc: Value, source: &str, label: &str) -> Value {
+    for name in PR_LISTS {
+        for pr in doc.get_mut(name).and_then(Value::as_array_mut).into_iter().flatten().filter(|pr| pr.is_object()) {
+            if pr["source"].as_str().is_none_or(str::is_empty) {
+                pr["source"] = json!(source);
+                pr["sourceLabel"] = json!(label);
+            }
+        }
+    }
+    doc
+}
+
+/// GitHub's inbox document with its PRs marked as GitHub's.
+pub fn github_inbox(data: Option<Value>) -> Option<Value> {
+    data.map(|d| stamp(d, ignored::GITHUB_SOURCE, ignored::GITHUB_LABEL))
+}
+
+/// An inbox document of this version with nothing in it, which the groups' requests fill when GitHub's is missing.
+fn skeleton() -> Value {
+    json!({"version": crate::model::INBOX_VERSION, "direct": [], "team": [], "botRepos": [], "mine": [], "merged": [], "tickets": [], "errors": []})
+}
+
+/// Every source's requests in one inbox document: GitHub's (or an empty one of this version when it is missing or of
+/// another version) with each code group's requests asking for my review, mine and merged added, every PR marked with
+/// its source, and each group's freshness as a chip of its own (`hub.fresh["group:<id>"]`). None when there is nothing.
+pub fn all_inbox(github: Option<Value>, groups_doc: Option<&Value>, listed: &[Listed]) -> Option<Value> {
+    let github = github_inbox(github.filter(|d| d["version"].as_i64() == Some(crate::model::INBOX_VERSION)));
+    let parts: Vec<Value> = listed.iter().filter(|g| g.code.is_some()).filter_map(|g| group_inbox(groups_doc, &g.id)).collect();
+    if github.is_none() && parts.is_empty() {
+        return None;
+    }
+    let mut doc = github.unwrap_or_else(skeleton);
+    for part in parts {
+        for name in ["direct", "mine", "merged"] {
+            let rows = part[name].as_array().cloned().unwrap_or_default();
+            match doc.get_mut(name).and_then(Value::as_array_mut) {
+                Some(list) => list.extend(rows),
+                None => doc[name] = Value::Array(rows),
+            }
+        }
+        let chip = &part["hub"]["fresh"]["github"];
+        if chip.is_object() {
+            let source = groups::source(part["group"]["id"].as_str().unwrap_or_default());
+            let mut chip = chip.clone();
+            chip["source"] = json!(source);
+            doc["hub"]["fresh"][source.as_str()] = chip;
+        }
+    }
+    Some(doc)
 }
 
 /// The documents this inbox follows.
@@ -61,11 +123,12 @@ pub fn group_inbox(groups: Option<&Value>, id: &str) -> Option<Value> {
     let code = &group["fresh"]["code"];
     let name = group["name"].as_str().unwrap_or(id);
     // The inbox's own version: the model reads no document written by another one.
-    let mut doc = json!({
+    let doc = json!({
         "version": crate::model::INBOX_VERSION,
         "direct": list("direct"), "team": [], "botRepos": [], "mine": list("mine"), "merged": list("merged"),
         "tickets": [], "errors": [], "group": {"id": id, "name": name},
     });
+    let mut doc = stamp(doc, &cockpit_core::groups::source(id), name);
     if code.is_object() {
         let error = code["error"].as_str().map(|message| json!({"kind": "other", "message": message, "since": code["failingSince"]}));
         doc["hub"]["fresh"]["github"] = json!({"source": "github", "label": name, "at": code["at"], "next": code["next"], "every": code["every"],
@@ -84,7 +147,7 @@ impl Inputs {
             return Self::with(data, None, None, worktrees);
         }
         let routines = docs.get("routines").cloned();
-        let data = docs.get("inbox").cloned();
+        let data = github_inbox(docs.get("inbox").cloned());
         let worktrees = crate::worktrees::scan_later(&files::config(), merged(data.as_ref()));
         Self { routines, ..Self::with(data, docs.get("ci").cloned(), docs.get("brief").cloned(), worktrees) }
     }
@@ -96,8 +159,12 @@ impl Inputs {
     }
 
     fn with(data: Option<Value>, ci: Option<Value>, brief: Option<Value>, worktrees: Vec<Value>) -> Self {
+        let ignored = crate::archive::load_ignored();
+        let (data, archived) = crate::archive::split(data, &crate::archive::load(), &crate::archive::keys(&ignored));
         Self {
             data,
+            archived,
+            ignored,
             ci: ci.unwrap_or_else(|| json!({"runs": []})),
             brief,
             muted: muted(),
@@ -157,7 +224,7 @@ mod tests {
             "fresh": {"code": {"at": 1000, "next": 2000, "every": 60000, "error": "listMine: 401", "failingSince": 900}}},
             "beta": {"name": "Beta", "direct": [{"number": 9}]}});
         let doc = group_inbox(Some(&groups), "acme").unwrap();
-        assert_eq!(doc["direct"], json!([{"number": 1, "group": "acme"}]));
+        assert_eq!(doc["direct"], json!([{"number": 1, "group": "acme", "source": "group:acme", "sourceLabel": "Acme"}]), "each row says its source");
         assert_eq!(doc["mine"][0]["number"], 2);
         assert_eq!((doc["team"].clone(), doc["tickets"].clone()), (json!([]), json!([])));
         assert_eq!(doc["hub"]["fresh"]["github"]["label"], "Acme");

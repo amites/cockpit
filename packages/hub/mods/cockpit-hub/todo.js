@@ -5,20 +5,35 @@
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState } from "gpui-base";
+import { shared, setShared } from "herdr";
 import * as hub from "./hub.js";
 import { take, holds, MOVE_FIRST } from "./person.js";
+import { show } from "./screens.js";
+import { SELECTED } from "./groups.js";
+import { TODO_TAB, TAB_TODO, TAB_ARCHIVED, TAB_WORDS, isGroupTab, todoScreenFor, selectionFromTab, tabEntry, current as currentTab, pickedBy, strip } from "./tabs.js";
 import {
   tokens, TEXT, RADIUS, Icon, Badge, Button, Checkbox, Kbd, ListRow, PageHeader, SearchField, TextField, KeyHints, Empty,
-  Skeleton, Command, Toaster, Flashes, Scroller, Hover, Reorder, Progress, openMenu, alpha, HubDownBody,
+  Skeleton, Command, Tabs, Toaster, Flashes, Scroller, Hover, Reorder, Progress, openMenu, alpha, HubDownBody,
 } from "./ui.js";
 
 const ADDER = { kind: "adder" };
 const FOLD = { kind: "fold" };
+
+/** Words of the Archived tab. */
+const RESTORE = "Restore";
+const IGNORE = "Ignore";
+const KIND_WORDS = { todo: "to-do", task: "task" };
+
 const same = (a, b) => a.kind === b.kind && a.key === b.key;
 
 export default class Todo {
   init(_props, cx) {
     this.model = null;
+    this.tabs = null;
+    // The tab in front (tabs.js), shared with the sidebar; a group's tab is shown by the group to-do, not here.
+    this.tab = this.pickedTab();
+    this.hidden = [];
+    this.hsel = null; // the selected entry's key on the Archived tab
     this.status = "connecting";
     this.sel = ADDER;
     this.showDone = false;
@@ -53,9 +68,14 @@ export default class Todo {
     });
     this.query.on("submit", (_e, cx) => this.runPalette(cx));
 
+    this.subscribe(cx);
+  }
+
+  subscribe(cx) {
+    this.sub?.stop();
     this.sub = hub.subscribe(
       cx,
-      { views: ["todo"], focus: "todo" },
+      { views: [{ name: "todo", args: { tab: this.tab } }], focus: "todo" },
       (m, cx) => {
         if (m.view === "todo") this.take(m.value, cx);
         if (m.focus === "todo") this.goTo(m.target?.key, cx, true);
@@ -72,8 +92,74 @@ export default class Todo {
     this.sub?.stop();
   }
 
+  // -------------------------------------------------------------------------------------------------------------------
+  // The tabs: the to-do itself, Archived here; a group's tab hands over to the group to-do screen
+
+  /** The tab the shared state names, as this screen can show it: a group's tab is not its own, so it shows the to-do. */
+  pickedTab() {
+    const t = shared(TODO_TAB);
+    return typeof t === "string" && t && !isGroupTab(t) ? t : TAB_TODO;
+  }
+
+  activeTab() {
+    return currentTab(this.tabs, this.tab, TAB_TODO);
+  }
+
+  /** Follows the shared tab: the Archived tab lists the hidden items, the other the list. */
+  followTab(cx) {
+    const picked = this.pickedTab();
+    if (picked === (this.tab ?? TAB_TODO)) return;
+    this.tab = picked;
+    this.marks.clear();
+    this.editing = null;
+    this.filter = "";
+    this.search.set_value("");
+    this.subscribe(cx);
+  }
+
+  /** Picks a tab for every screen that follows it; a group's opens the group to-do on that group. */
+  setTab(id, cx) {
+    setShared(TODO_TAB, id);
+    if (isGroupTab(id)) {
+      const picked = selectionFromTab(tabEntry(this.tabs, id));
+      if (picked) setShared(SELECTED("todo"), picked);
+      show(todoScreenFor(id));
+    } else this.followTab(cx);
+    cx.notify();
+  }
+
+  archived() {
+    return this.tab === TAB_ARCHIVED;
+  }
+
+  hiddenEntry(key = this.hsel) {
+    return this.hidden.find((e) => e.key === key) ?? null;
+  }
+
+  stepHidden(by) {
+    if (!this.hidden.length) return;
+    const at = Math.max(0, this.hidden.findIndex((e) => e.key === this.hsel));
+    this.hsel = this.hidden[Math.max(0, Math.min(this.hidden.length - 1, at + by))].key;
+  }
+
+  /** Brings an ignored item back (the hub's `set_ignored` with false). */
+  restore(cx, entry = this.hiddenEntry()) {
+    if (entry) cx.spawn(async (cx) => this.act(cx, "set_ignored", [entry, false]));
+  }
+
+  /** Ignores items by their `hide` entries: they leave the list for the Archived tab until restored. */
+  ignore(cx, keys = this.targets()) {
+    const entries = keys.map((key) => this.item(key)?.hide).filter(Boolean);
+    if (!entries.length) return;
+    this.marks.clear();
+    cx.spawn(async (cx) => {
+      for (const entry of entries) await this.act(cx, "set_ignored", [entry, true]);
+    });
+  }
+
   /** Keyboard commands from keys.json (`cockpit.<command>`) and pane.go's "focus". */
   command(c, cx, key = null) {
+    this.followTab(cx);
     if (c === "focus" || c === "show:todo") this.handle.focus();
     // A right-click menu's choice, todo:<action>:<item>, by its menu's key: a window command does nothing here.
     const [scope, action, ...rest] = c.split(":");
@@ -92,6 +178,7 @@ export default class Todo {
     else if (action === "down") this.shift(cx, 1);
     else if (action === "top") cx.spawn(async (cx) => this.act(cx, "place", [key, 0]));
     else if (action === "mark") this.mark(cx);
+    else if (action === "ignore") this.ignore(cx, [key]);
     else if (action === "delete") this.remove(cx, [key]);
   }
 
@@ -106,6 +193,7 @@ export default class Todo {
       !item.done && { label: "Move up", icon: "arrow-up", kbd: "K", command: `todo:up:${item.key}` },
       !item.done && { label: "Move down", icon: "arrow-down", kbd: "J", command: `todo:down:${item.key}` },
       { label: this.marks.has(item.key) ? "Unmark" : "Mark", kbd: "v", command: `todo:mark:${item.key}` },
+      item.hide && { label: IGNORE, icon: "eye-off", kbd: "i", command: `todo:ignore:${item.key}` },
       "separator",
       { label: "Delete", icon: "trash", kbd: "D", destructive: true, command: `todo:delete:${item.key}` },
     ]);
@@ -115,6 +203,14 @@ export default class Todo {
   // The model and what the selection can stop on
 
   take(model, cx) {
+    if (Array.isArray(model?.tabs)) this.tabs = model.tabs;
+    // The Archived tab's answer lists what is hidden; it carries no items.
+    if (Array.isArray(model?.hidden)) {
+      this.hidden = model.hidden;
+      if (!this.hiddenEntry()) this.hsel = this.hidden[0]?.key ?? null;
+      return;
+    }
+    if (!Array.isArray(model?.items)) return;
     const before = this.model;
     const at = this.selIndex();
     this.model = model;
@@ -305,10 +401,12 @@ export default class Todo {
 
   /** The selection's actions, as the action bar and the command list show them. */
   acts(cx) {
+    if (this.archived()) return this.hidden.length ? [{ id: "restore", label: RESTORE, kbd: "u", icon: "undo", run: (cx) => this.restore(cx) }] : [];
     if (this.marks.size) {
       const n = this.targets().length;
       return [
         { id: "toggle", label: `Toggle ${n}`, kbd: "x", icon: "check", run: (cx) => this.toggle(cx) },
+        { id: "ignore", label: `${IGNORE} ${n}`, kbd: "i", icon: "eye-off", variant: "outline", run: (cx) => this.ignore(cx) },
         { id: "delete", label: `Delete ${n}`, kbd: "D", icon: "trash", variant: "outline", run: (cx) => this.remove(cx) },
         { id: "unmark", label: "Unmark all", kbd: "esc", variant: "ghost", run: (cx) => (this.marks.clear(), cx.notify()) },
       ];
@@ -329,6 +427,7 @@ export default class Todo {
           ]
         : []),
       { id: "mark", label: "Mark", kbd: "v", variant: "ghost", run: (cx) => this.mark(cx) },
+      ...(item.hide ? [{ id: "ignore", label: IGNORE, kbd: "i", icon: "eye-off", variant: "ghost", run: (cx) => this.ignore(cx) }] : []),
       { id: "delete", label: "Delete", kbd: "D", icon: "trash", variant: "ghost", run: (cx) => this.remove(cx) },
     ];
   }
@@ -419,6 +518,10 @@ export default class Todo {
       }
       return false;
     }
+    // 1-9 pick a tab by its place in the strip, { and } step through them.
+    const tab = pickedBy(this.tabs, this.activeTab(), k);
+    if (tab) return this.setTab(tab, cx), true;
+    if (this.archived()) return this.archivedKey(k, cx);
     // Space ticks an item here: it waits with the keys that act.
     if (holds(this, e, ["space"])) return this.toasts.push(cx, MOVE_FIRST, { kind: "info" }), cx.notify(), true;
     const item = this.selected();
@@ -491,6 +594,9 @@ export default class Todo {
       case "shift-d":
         this.remove(cx);
         break;
+      case "i":
+        this.ignore(cx);
+        break;
       case "v":
         this.mark(cx);
         break;
@@ -508,8 +614,61 @@ export default class Todo {
     return true;
   }
 
+  /** The Archived tab's keys: move, restore. */
+  archivedKey(k, cx) {
+    switch (k) {
+      case "j":
+      case "down":
+        this.stepHidden(1);
+        break;
+      case "k":
+      case "up":
+        this.stepHidden(-1);
+        break;
+      case "g":
+      case "home":
+        this.stepHidden(-1e6);
+        break;
+      case "shift-g":
+      case "end":
+        this.stepHidden(1e6);
+        break;
+      case "u":
+      case "enter":
+        this.restore(cx);
+        break;
+      default:
+        return false;
+    }
+    cx.notify();
+    return true;
+  }
+
   // -------------------------------------------------------------------------------------------------------------------
   // Drawing
+
+  /** The Archived tab: what was ignored, from every source, each with its restore. */
+  hiddenBody(k) {
+    if (!this.hidden.length) return Empty({ icon: "eye-off", title: TAB_WORDS.archivedEmpty, description: TAB_WORDS.archivedEmptyHelp });
+    const at = this.hidden.findIndex((e) => e.key === this.hsel);
+    const rows = this.hidden.map((entry) => ({
+      height: 36,
+      el: ListRow(`hidden-${entry.key}`, {
+        selected: this.hsel === entry.key,
+        hover: this.hover,
+        leading: Icon("eye-off", { size: 16, color: k.mutedFg }),
+        title: div().flex_1().min_w(0).truncate().child(entry.title ?? entry.key),
+        meta: h_flex().gap(6).items_center().child(Badge(KIND_WORDS[entry.kind] ?? entry.kind ?? "", "outline")).when(Boolean(entry.sourceLabel), (e) => e.child(Badge(entry.sourceLabel, "secondary"))),
+        actions: [Button(`restore-${entry.key}`, { icon: "undo", label: RESTORE, variant: "ghost", size: "sm", tooltip: `${RESTORE}  u`, onClick: (_e, cx) => this.restore(cx, entry) })],
+        onClick: (_e, cx) => {
+          this.hsel = entry.key;
+          this.handle.focus();
+          cx.notify();
+        },
+      }),
+    }));
+    return this.scroller.view("todo-hidden", rows, at);
+  }
 
   textOf(item, k) {
     const shown = item.done ? item.undated : item.text;
@@ -626,6 +785,7 @@ export default class Todo {
   }
 
   body(k, cx) {
+    if (this.archived()) return this.hiddenBody(k);
     if (!this.model) {
       if (this.status.startsWith("error")) return HubDownBody("todo-hub-down", this, this.status, k);
       return v_flex().p(16).gap(10).children([0, 1, 2, 3, 4].map((i) => h_flex().gap(10).items_center().child(Skeleton({ w: 16, h: 16, radius: RADIUS.sm })).child(Skeleton({ w: 180 + ((i * 97) % 260) }))));
@@ -648,10 +808,12 @@ export default class Todo {
   }
 
   render(cx) {
+    this.followTab(cx);
     const k = tokens();
     const m = this.model;
     const acts = this.acts(cx);
-    const description = m ? (m.open ? `${m.open} open · ${m.done} done` : m.done ? `All done · ${m.done} done` : "Empty") : "Loading…";
+    const archived = this.archived();
+    const description = archived ? `${this.hidden.length} ignored` : m ? (m.open ? `${m.open} open · ${m.done} done` : m.done ? `All done · ${m.done} done` : "Empty") : "Loading…";
     const root = v_flex()
       .id("todo")
       .track_focus(this.handle)
@@ -673,15 +835,18 @@ export default class Todo {
           icon: "list-todo",
           title: "To-do",
           description,
-          aside: m && m.open + m.done > 0 ? h_flex().gap(8).items_center().child(Progress(m.done / (m.open + m.done), { w: 120, color: k.success })).child(div().text_size(TEXT.xs).text_color(k.mutedFg).child(`${Math.round((m.done / (m.open + m.done)) * 100)}%`)) : null,
-          actions: [
+          aside: !archived && m && m.open + m.done > 0 ? h_flex().gap(8).items_center().child(Progress(m.done / (m.open + m.done), { w: 120, color: k.success })).child(div().text_size(TEXT.xs).text_color(k.mutedFg).child(`${Math.round((m.done / (m.open + m.done)) * 100)}%`)) : null,
+          actions: archived ? [] : [
             Button("undo", { icon: "undo", variant: "ghost", size: "icon", tooltip: "Undo  u", disabled: !m?.can_undo, onClick: (_e, cx) => cx.spawn(async (cx) => this.act(cx, "undo", [])) }),
             Button("commands", { icon: "command", variant: "ghost", size: "icon", tooltip: "Commands  ctrl+p", onClick: (_e, cx) => this.openPalette(cx) }),
             Button("add", { label: "Add", icon: "plus", size: "sm", kbd: "a", onClick: (_e, cx) => this.startEdit(cx) }),
           ],
         }),
       )
-      .child(
+      .when(Boolean(this.tabs?.length), (e) =>
+        e.child(h_flex().px(24).pt(12).flex_none().child(Tabs("todo-tabs", { items: strip(this.tabs), value: this.activeTab(), onChange: (v, cx) => this.setTab(v, cx) }))),
+      )
+      .when(!archived, (e) => e.child(
         h_flex()
           .px(24)
           .py(12)
@@ -709,7 +874,7 @@ export default class Todo {
               onClick: (_e, cx) => this.fold(cx),
             }),
           ),
-      )
+      ))
       .child(v_flex().flex_1().min_h(0).px(16).child(this.body(k, cx)))
       .child(
         h_flex()
@@ -730,7 +895,7 @@ export default class Todo {
           )
           .when(this.status !== "live", (e) => e.child(Badge(this.status.startsWith("error") ? "offline" : "connecting", this.status.startsWith("error") ? "destructive" : "secondary", { dot: this.status.startsWith("error") ? k.destructive : k.warning }))),
       )
-      .child(KeyHints([["j k", "move"], ["x", "done"], ["⏎", "edit"], ["v", "mark"], ["m", "menu"], ["/", "filter"], ["u", "undo"], ["ctrl p", "commands"]]));
+      .child(KeyHints(archived ? [["j k", "move"], ["u", "restore"], ["1-9", "tab"], ["{ }", "tabs"]] : [["j k", "move"], ["x", "done"], ["⏎", "edit"], ["v", "mark"], ["i", "ignore"], ["m", "menu"], ["/", "filter"], ["u", "undo"], ["1-9", "tab"], ["ctrl p", "commands"]]));
 
     const toasts = this.toasts.render();
     let out = toasts ? root.child(toasts) : root;

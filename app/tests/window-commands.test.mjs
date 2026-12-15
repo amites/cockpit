@@ -699,7 +699,7 @@ const SHAPES = {
   "routines:act:*:*": ["routines:act:talk:sweep", "act"], "routines:act:file:*": ["routines:act:file:sweep", "act"], "routines:read:-:*": ["routines:read:-:sweep/run/1", "act"],
   "show:first:*": ["show:first:1", "nav"], "show:copy:*": ["show:copy:1", "nav"], "show:page:": ["show:page:", "nav"],
   "todo:toggle:*": ["todo:toggle:k1", "act"], "todo:edit:*": ["todo:edit:k1", "act"], "todo:open:*": ["todo:open:k1", "act"], "todo:top:*": ["todo:top:k1", "act"],
-  "todo:up:*": ["todo:up:k1", "act"], "todo:down:*": ["todo:down:k1", "act"], "todo:mark:*": ["todo:mark:k1", "act"], "todo:delete:*": ["todo:delete:k1", "act"],
+  "todo:up:*": ["todo:up:k1", "act"], "todo:down:*": ["todo:down:k1", "act"], "todo:mark:*": ["todo:mark:k1", "act"], "todo:delete:*": ["todo:delete:k1", "act"], "todo:ignore:*": ["todo:ignore:k1", "act"],
   "*:act:*:*": ["runbook:act:eng-1#2:run", "act"], "*:add:*": ["runbook:add:eng-1#2", "nav"], "*:edit:*:command": ["runbook:edit:eng-1#2:command", "nav"],
   "*:edit:*:status": ["runbook:edit:eng-1#2:status", "nav"], "*:edit:*:step": ["runbook:edit:eng-1#2:step", "nav"], "*:edit:*:where": ["runbook:edit:eng-1#2:where", "nav"],
   "*:pick:*": ["runbook:pick:eng-1#2", "act"], "*:status:*:*": ["runbook:status:eng-1#2:0", "act"],

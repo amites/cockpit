@@ -148,7 +148,9 @@ impl Store {
         if self.db.is_none() {
             self.db = create(&self.dir.join("store.redb")).ok();
         }
-        let happened = crate::events::of(name, before, after, &self.get("inbox"));
+        let happened = crate::events::without_archived(crate::events::of(name, before, after, &self.get("inbox")), &cockpit_core::archived::load());
+        let ignored = cockpit_core::ignored::keys(&cockpit_core::ignored::load(), cockpit_core::ignored::KIND_PR);
+        let happened = crate::events::without_ignored(happened, &ignored);
         let Some(db) = &self.db else { return };
         let now = now_ms();
         let write = || -> Result<(), redb::Error> {

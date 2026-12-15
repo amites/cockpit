@@ -48,41 +48,31 @@ pub struct Group {
     pub every: u64,
 }
 
-/// The config's groups, those with an id and a source, in order; a repeated id keeps its first group.
+/// The config's groups, those with an id and a source, in order; a repeated id keeps its first group
+/// (`cockpit_core::groups::listed`, the list the inbox's and the to-do's tabs show).
 pub fn groups(config: &Value) -> Vec<Group> {
-    let mut seen = std::collections::HashSet::new();
-    config["groups"]
-        .as_array()
+    cockpit_core::groups::listed(config)
         .into_iter()
-        .flatten()
-        .filter(|g| g["enabled"] != false)
-        .filter_map(|g| {
-            let id = g["id"].as_str().map(str::trim).filter(|id| is_id(id))?.to_string();
-            let cwd = g["cwd"].as_str().filter(|c| !c.is_empty()).map(expand_home);
-            let section = |key: &str| Some(&g[key]).filter(|s| s.is_object() && s["enabled"] != false).map(|s| with_cwd(s, cwd.as_deref()));
-            let (code, todo) = (section("code"), section("todo"));
-            (code.is_some() || todo.is_some()).then(|| Group {
-                name: g["name"].as_str().unwrap_or(&id).to_string(),
-                every: g["every"].as_u64().unwrap_or(DEFAULT_EVERY).max(15),
-                id,
+        .map(|g| {
+            let cwd = g.entry["cwd"].as_str().filter(|c| !c.is_empty()).map(expand_home);
+            let section = |s: Option<Value>| s.map(|s| with_cwd(&s, cwd.as_deref()));
+            Group {
+                every: g.entry["every"].as_u64().unwrap_or(DEFAULT_EVERY).max(15),
+                code: section(g.code),
+                todo: section(g.todo),
+                id: g.id,
+                name: g.name,
                 cwd,
-                code,
-                todo,
-            })
+            }
         })
-        .filter(|g| seen.insert(g.id.clone()))
         .collect()
-}
-
-/// A group id: letters, digits, `-` and `_`, as it names the group in spaces, the document and environment values.
-pub fn is_id(id: &str) -> bool {
-    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// A section that runs a script, in the group's folder unless it names its own.
 fn with_cwd(section: &Value, cwd: Option<&str>) -> Value {
     let mut section = section.clone();
-    if is_script(&section) && section["cwd"].as_str().is_none_or(str::is_empty)
+    if is_script(&section)
+        && section["cwd"].as_str().is_none_or(str::is_empty)
         && let Some(cwd) = cwd
     {
         section["cwd"] = json!(cwd);
@@ -119,7 +109,14 @@ pub fn read_code(group: &Group, section: &Value, raw: &Value) -> Result<Value, S
     };
     let tag = |list: Value| -> Value {
         let rows = list.as_array().cloned().unwrap_or_default();
-        Value::Array(rows.into_iter().map(|mut row| { row["group"] = json!(group.id); row }).collect())
+        Value::Array(
+            rows.into_iter()
+                .map(|mut row| {
+                    row["group"] = json!(group.id);
+                    row
+                })
+                .collect(),
+        )
     };
     Ok(json!({"direct": tag(direct), "mine": tag(mine), "merged": tag(merged)}))
 }
@@ -327,7 +324,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_script_groups_requests_are_read_and_tagged() {
-        let (group, section) = script_group(r#"{"prs":[{"repo":"acme/api","number":3,"title":"T","url":"https://gitlab.test/acme/api/-/merge_requests/3","updatedAt":"2026-12-01","localPath":"/work/acme/api","review":"APPROVED","ci":"FAILURE"}]}"#);
+        let (group, section) = script_group(
+            r#"{"prs":[{"repo":"acme/api","number":3,"title":"T","url":"https://gitlab.test/acme/api/-/merge_requests/3","updatedAt":"2026-12-01","localPath":"/work/acme/api","review":"APPROVED","ci":"FAILURE"}]}"#,
+        );
         let read = read_code(&group, &section, &json!({})).unwrap();
         let row = &read["direct"][0];
         assert_eq!((row["number"].as_i64(), row["group"].as_str(), row["localPath"].as_str()), (Some(3), Some("acme"), Some("/work/acme/api")));
@@ -339,7 +338,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_script_groups_tasks_are_read_and_tagged() {
-        let (group, section) = script_group(r#"{"projects":[{"id":"p","name":"P","sections":[{"id":"s","name":"S"}]}],"tasks":[{"key":"t1","text":"A","done":false,"sectionId":"s"},{"text":"no key"}]}"#);
+        let (group, section) = script_group(
+            r#"{"projects":[{"id":"p","name":"P","sections":[{"id":"s","name":"S"}]}],"tasks":[{"key":"t1","text":"A","done":false,"sectionId":"s"},{"text":"no key"}]}"#,
+        );
         let read = read_todo(&group, &section).unwrap();
         assert_eq!(read["projects"][0]["sections"][0]["name"], "S");
         assert_eq!(read["tasks"].as_array().unwrap().len(), 1);
@@ -380,11 +381,5 @@ mod tests {
         let doc = json!({"acme": {"name": "A"}, "gone": {"name": "G"}});
         let groups = groups(&json!({"groups": [{"id": "acme", "code": {"command": ["x"]}}]}));
         assert_eq!(prune(&doc, &groups), json!({"acme": {"name": "A"}}));
-    }
-
-    #[test]
-    fn ids_are_words() {
-        assert!(is_id("acme") && is_id("web-team_2"));
-        assert!(!is_id("") && !is_id("a b") && !is_id("../x"));
     }
 }

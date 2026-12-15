@@ -30,6 +30,8 @@ pub fn icon(name: &str) -> &'static str {
         "rerun" | "refresh" => "\u{f46a}",
         "open" => "\u{f465}",
         "mute" => "\u{f466}",
+        "archive" => "\u{f187}",
+        "ignore" => "\u{f070}",
         "plan" => "\u{f400}",
         "continue" => "\u{f500}",
         "talk" => "\u{f086}",
@@ -63,7 +65,7 @@ pub fn icon(name: &str) -> &'static str {
 
 /// A glyph's lucide icon name, for the Herdr app's rows: the glyphs the rows lead with, by what they mean.
 pub fn lucide(glyph: &str) -> &'static str {
-    const NAMES: [(&str, &str); 21] = [
+    const NAMES: [(&str, &str); 23] = [
         ("inbox", "inbox"),
         ("review", "eye"),
         ("work", "briefcase"),
@@ -71,6 +73,8 @@ pub fn lucide(glyph: &str) -> &'static str {
         ("today", "sun"),
         ("alert", "triangle-alert"),
         ("mute", "volume-x"),
+        ("archive", "archive"),
+        ("ignore", "eye-off"),
         ("fold", "chevrons-up-down"),
         ("ok", "circle-check"),
         ("fail", "circle-x"),

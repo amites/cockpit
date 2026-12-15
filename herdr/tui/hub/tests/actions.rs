@@ -100,6 +100,29 @@ fn cases() -> Vec<Case> {
         case("details", "inbox", "details", format!("[{PR4}]")),
         case("details falls back to the browser", "inbox", "details", format!("[{PR4}]")).herdr(r#"{"plugin pane open": {"fail": "no such plugin"}}"#),
         case("mute", "inbox", "set_muted", r#"["docs", true]"#),
+        case("archive a pr", "inbox", "set_archived", r#"["https://github.com/acme/api/pull/2198", true]"#),
+        case("unarchive a pr", "inbox", "set_archived", r#"["https://github.com/acme/web/pull/88", false]"#),
+        case("archive refuses what is not a link", "inbox", "set_archived", r#"["notes", true]"#),
+        case(
+            "ignore a pr",
+            "inbox",
+            "set_ignored",
+            r#"[{"kind": "pr", "key": "https://github.com/acme/api/pull/2198", "source": "github", "sourceLabel": "GitHub", "title": "Count exports", "ref": "api#2198", "url": "https://github.com/acme/api/pull/2198"}, true]"#,
+        ),
+        case(
+            "ignore a task",
+            "todo",
+            "set_ignored",
+            r#"[{"kind": "task", "key": "task:acme:t1", "source": "group:acme", "sourceLabel": "Acme", "title": "Write the release notes"}, true]"#,
+        ),
+        case(
+            "ignore a todo item",
+            "todo",
+            "set_ignored",
+            r#"[{"kind": "todo", "key": "todo:call the bank", "source": "todo", "sourceLabel": "To-do", "title": "call the bank"}, true]"#,
+        ),
+        case("restore an ignored pr", "inbox", "set_ignored", r#"["https://github.com/acme/web/pull/77", false]"#),
+        case("ignore refuses what names nothing", "inbox", "set_ignored", r#"[{"title": "no key"}, true]"#),
         case("unmute", "inbox", "set_muted", r#"["web", false]"#),
         case("review in the actions space", "inbox", "review", format!("[{PR4}]")),
         case("review already running", "inbox", "review", r#"[{"repo": "web", "number": 9, "url": "https://github.com/acme/web/pull/9"}]"#).herdr(AGENT),
@@ -415,6 +438,22 @@ fn a_doctor_fix_one_or_all_is_refused_to_an_agent_s_tools() {
         assert!(reply["error"].as_str().is_some_and(|e| e.contains("by a person")), "{action}: {reply}");
     }
     assert!(sandbox.calls().is_empty(), "nothing ran: {:?}", sandbox.calls());
+}
+
+#[test]
+fn ignoring_never_overwrites_a_file_that_is_no_list() {
+    let sandbox = Sandbox::new(&json!({}), &json!({}));
+    let kept = sandbox.home().join(".config/cockpit/ignored.json");
+    std::fs::write(&kept, r#"{"by hand": true}"#).unwrap();
+    let hub = Hub::start(&sandbox, &[]);
+    let reply = hub.request(&json!({"op": "act", "app": "todo", "action": "set_ignored", "args": ["todo:call the bank", true], "armed": null}));
+    assert!(reply["error"].as_str().is_some_and(|e| e.contains("is not a list of ignored entries")), "{reply}");
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), r#"{"by hand": true}"#, "the file is left as it was");
+    // Nor one that is no JSON at all, half written or edited by hand.
+    std::fs::write(&kept, "[\"https://x/pull/1\",").unwrap();
+    let reply = hub.request(&json!({"op": "act", "app": "todo", "action": "set_ignored", "args": ["todo:call the bank", true], "armed": null}));
+    assert!(reply["error"].as_str().is_some_and(|e| e.contains("is not a list of ignored entries")), "{reply}");
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "[\"https://x/pull/1\",", "the broken file is left as it was");
 }
 
 #[test]
