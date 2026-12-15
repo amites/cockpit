@@ -860,6 +860,35 @@ test("⏎ on a mirrored / command with no menu read back runs it in the terminal
   assert.deepEqual(steps(at), RUN);
   assert.equal(queued().length, 0);
 
+  // A second ⏎ while it runs runs nothing more.
+  let go;
+  const held = new Promise((resolve) => (go = resolve));
+  f.answers["agents keys"] = () => (delete f.answers["agents keys"], held);
+  f.type("/clear");
+  f.chat.mirror = { text: "/clear" };
+  at = f.acts.length;
+  f.chat.send(cx, "key");
+  await Promise.resolve();
+  f.chat.send(cx, "key");
+  go({ ok: true });
+  await f.settled();
+  assert.deepEqual(steps(at), RUN, "once");
+
+  // Another subject in front by the time it ran: the mirror it left is not put on that one.
+  f.answers["agents keys"] = { error: "agents: busy" };
+  f.type("/clear");
+  f.chat.mirror = { text: "/clear" };
+  f.chat.send(cx, "key");
+  const was = f.chat.target;
+  f.chat.target = "t42";
+  f.chat.mirror = null;
+  await f.settled();
+  assert.equal(f.chat.mirror, null, "t42's chat mirrors nothing");
+  assert.equal(f.chat.sends.get(was)?.state, "failed", "the refusal stays with its own subject");
+  f.chat.target = was;
+  f.chat.sends.delete(was);
+  delete f.answers["agents keys"];
+
   // Files in the box stay for the next prompt.
   f.type("/clear");
   f.chat.mirror = { text: "/clear" };

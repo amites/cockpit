@@ -1510,10 +1510,12 @@ export default class Chat {
   mirrorRun(text, cx) {
     const terminal = this.row()?.terminal;
     const subject = this.target;
+    // One run at a time: a second ⏎ while it goes would run the command twice.
+    if (this.sends.get(subject)?.state === "sending") return cx.notify();
     const before = this.mirrorPending;
     this.mirror?.timer?.cancel?.();
     const seq = (this.mirrorSeq = (this.mirrorSeq ?? 0) + 1);
-    this.mirror = { text: this.mirror?.text ?? null, running: true };
+    this.mirror = { text: this.mirror?.text ?? null };
     this.mirrorPending = null;
     this.hintsOff = null;
     this.sends.set(subject, { state: "sending" });
@@ -1534,7 +1536,7 @@ export default class Chat {
       }
       why = why && String(why).replace(/^[a-z_]+: /, "");
       // ⏎ refused with the command in its box: it is still mirrored there, so a retry runs it rather than typing it again.
-      if (this.mirrorSeq === seq) this.mirror = !why ? null : inBox ? { text } : { text: null, off: text, why };
+      if (this.mirrorSeq === seq && subject === this.target) this.mirror = !why ? null : inBox ? { text } : { text: null, off: text, why };
       if (why) this.sends.set(subject, { state: "failed", why });
       else {
         this.sends.delete(subject);
