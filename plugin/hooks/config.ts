@@ -184,6 +184,8 @@ export type Config = {
   worktrees: boolean
   // How tight the space apps lay out their rows: compact puts a row's buttons on the row itself.
   density: 'comfortable' | 'compact'
+  // The keys the Herdr app binds and how it writes them: a Mac's ⌘⇧P or a PC's Ctrl+⇧+P; auto follows the platform.
+  keyboard: 'auto' | 'mac' | 'pc'
 }
 
 // A pinned space of your own: where it opens, its sidebar glyph, and the herdr key /cockpit:setup binds to it.
@@ -353,6 +355,7 @@ const DEFAULTS: Config = {
   runbookTools: [],
   worktrees: false,
   density: 'comfortable',
+  keyboard: 'auto',
 }
 
 let cached: { at: number; config: Config } | undefined
@@ -498,6 +501,13 @@ async function herdrPluginRoot($: $) {
 export function fill(template: string, values: Record<string, string>) {
   return template ? template.replace(/\{(\w+)\}/g, (_, key: string) => encodeURIComponent(values[key] ?? '')) : undefined
 }
+
+// The item lines of the to-do file, read without a CRLF file's `\r` (Notepad, a Windows checkout).
+export const todoItems = (body: string) => body.split(/\r?\n/).filter(l => /^- \[( |x)\] /.test(l))
+
+// The to-do file with a new open item on top, in the file's own line ending.
+export const todoAdded = (body: string, text: string) =>
+  ['# To-do', '', `- [ ] ${text}`, ...todoItems(body), ''].join(body.includes('\r\n') ? '\r\n' : '\n')
 
 // Whether the session runs on Windows, where Unix tools such as sh may not be on PATH.
 export async function isWindows($: $) {

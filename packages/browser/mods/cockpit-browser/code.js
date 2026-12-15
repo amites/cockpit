@@ -14,9 +14,10 @@ import * as base from "gpui-base";
 import { exec, readTextFile, writeTextFile, watchFolder, theme, settings, props, run, panes, home, shared, setShared, appHome, focused, layout, window as win } from "herdr";
 import * as hub from "./hub.js";
 import { take } from "./person.js";
-import { tokens, alpha, TEXT, RADIUS, Icon, Button, TextField, Toaster, Toggle, Skeleton, Empty, openMenu, PanelFull } from "./ui.js";
+import { tokens, alpha, TEXT, RADIUS, Icon, Button, TextField, Toaster, Toggle, Skeleton, Empty, openMenu, PanelFull, keysIn, ownKey, ownKeystroke } from "./ui.js";
 import { layoutName, CHAT_SUBJECT } from "./screens.js";
 import { lent, panelOpen, keepPanel, PANEL_SUBJECT, PANEL_SUBJECTS } from "./commands.js";
+import { keyFor, keyText } from "./keymap.js";
 import { findNode, openPanel, closePanel } from "./status.js";
 import { LANG } from "./codeblock.js";
 import { editor as editorName, editorLabel } from "./editor.js";
@@ -716,7 +717,7 @@ export default class Code {
 
   /** A key the editor's own typing gets help with: true when it was handled here. */
   typing(e, d) {
-    const k = e.keystroke;
+    const k = ownKeystroke(e.keystroke);
     if (!d?.code || d.readonly || !d.code.selected_range || !d.code.set_selected_range) return false;
     const sel = d.code.selected_range();
     const ch = e.key;
@@ -826,7 +827,7 @@ export default class Code {
   // Keys and commands
 
   key(e, cx) {
-    const k = e.keystroke;
+    const k = ownKeystroke(e.keystroke);
     const d = this.current();
     if (k === "cmd-s" || k === "ctrl-s") return this.save(cx), true;
     if (k === "cmd-f") return this.openFind(cx), true;
@@ -1004,7 +1005,7 @@ export default class Code {
             .justify_center()
             .rounded(RADIUS.sm)
             .hover((s) => s.bg(k.muted))
-            .tooltip(d?.dirty ? "Unsaved: close" : "Close  ⌘W")
+            .tooltip(d?.dirty ? "Unsaved: close" : `Close  ${ownKey("cmd-w")}`)
             .on_click((_e, cx) => {
               cx.stop_propagation();
               this.closeTab(t.file, cx);
@@ -1048,10 +1049,10 @@ export default class Code {
         ),
       )
       .when(!narrow, (e) => e.child(h_flex().gap(4).items_center().text_size(TEXT.xs).text_color(k.mutedFg).child("Wrap").child(Toggle("code-wrap", this.wrap, (cx) => this.toggleWrap(cx), { tooltip: "Wrap long lines" }))))
-      .child(Button("code-find", { icon: "search", variant: this.finding ? "secondary" : "ghost", size: "icon-sm", tooltip: "Find  ⌘F", onClick: (_e, cx) => (this.finding ? this.closeFind(cx) : this.openFind(cx)) }))
+      .child(Button("code-find", { icon: "search", variant: this.finding ? "secondary" : "ghost", size: "icon-sm", tooltip: `Find  ${ownKey("cmd-f")}`, onClick: (_e, cx) => (this.finding ? this.closeFind(cx) : this.openFind(cx)) }))
       .when(md, (e) => e.child(this.mdTabs(d, k, narrow)))
-      .child(Button("code-ask", { icon: "message-square", variant: this.asking ? "secondary" : "ghost", size: "icon-sm", tooltip: "Ask the agent about this file, or the lines selected  ⌘⇧A", onClick: (_e, cx) => (this.asking ? ((this.asking = false), cx.notify()) : this.askAbout(cx)) }))
-      .child(Button("code-save", { label: d?.saving ? "Saving…" : "Save", size: "sm", variant: d?.dirty ? "default" : "ghost", disabled: !d?.dirty || d?.readonly, tooltip: "Save  ⌘S", onClick: (_e, cx) => this.save(cx) }))
+      .child(Button("code-ask", { icon: "message-square", variant: this.asking ? "secondary" : "ghost", size: "icon-sm", tooltip: `Ask the agent about this file, or the lines selected  ${ownKey("cmd-shift-a")}`, onClick: (_e, cx) => (this.asking ? ((this.asking = false), cx.notify()) : this.askAbout(cx)) }))
+      .child(Button("code-save", { label: d?.saving ? "Saving…" : "Save", size: "sm", variant: d?.dirty ? "default" : "ghost", disabled: !d?.dirty || d?.readonly, tooltip: `Save  ${ownKey("cmd-s")}`, onClick: (_e, cx) => this.save(cx) }))
       .children(this.panel ? PanelFull("code-full", { close: false }) : [])
       .child(Button("code-close", { icon: "x", variant: "ghost", size: "icon-sm", tooltip: "Close the editor", onClick: () => this.closePane() }));
   }
@@ -1068,7 +1069,7 @@ export default class Code {
       .p(2)
       .rounded(RADIUS.md)
       .bg(k.muted)
-      .children(tabs.map((t) => Button(`code-md-${t.mode}`, { label: t.label, size: "sm", variant: d.mdMode === t.mode ? "secondary" : "ghost", tooltip: `${t.tip}  ⌘⇧V`, onClick: (_e, cx) => ((d.mdMode = t.mode), cx.notify()) })));
+      .children(tabs.map((t) => Button(`code-md-${t.mode}`, { label: t.label, size: "sm", variant: d.mdMode === t.mode ? "secondary" : "ghost", tooltip: `${t.tip}  ${ownKey("cmd-shift-v")}`, onClick: (_e, cx) => ((d.mdMode = t.mode), cx.notify()) })));
   }
 
   toggleWrap(cx) {
@@ -1135,7 +1136,7 @@ export default class Code {
         h_flex()
           .gap(4)
           .items_center()
-          .child(Button("code-find-more", { icon: this.replacing ? "chevron-down" : "chevron-right", variant: "ghost", size: "icon-sm", tooltip: "Replace  ⌘⌥F", onClick: (_e, cx) => ((this.replacing = !this.replacing), cx.notify()) }))
+          .child(Button("code-find-more", { icon: this.replacing ? "chevron-down" : "chevron-right", variant: "ghost", size: "icon-sm", tooltip: `Replace  ${ownKey("cmd-alt-f")}`, onClick: (_e, cx) => ((this.replacing = !this.replacing), cx.notify()) }))
           .child(
             field(this.find, missed, [
               div().flex_none().max_w(90).truncate().px(4).text_size(TEXT.xs).font_family(mono()).text_color(missed ? k.destructive : k.mutedFg).child(words),
@@ -1144,7 +1145,7 @@ export default class Code {
               flag("code-find-re", ".*", "regex", "A pattern"),
             ]),
           )
-          .child(Button("code-find-up", { icon: "arrow-up", variant: "ghost", size: "icon-sm", tooltip: "Previous  ⇧⏎", onClick: (_e, cx) => (this.findStep(-1, cx), cx.notify()) }))
+          .child(Button("code-find-up", { icon: "arrow-up", variant: "ghost", size: "icon-sm", tooltip: keysIn("Previous  ⇧⏎"), onClick: (_e, cx) => (this.findStep(-1, cx), cx.notify()) }))
           .child(Button("code-find-down", { icon: "arrow-down", variant: "ghost", size: "icon-sm", tooltip: "Next  ⏎", onClick: (_e, cx) => (this.findStep(1, cx), cx.notify()) }))
           .child(Button("code-find-close", { icon: "x", variant: "ghost", size: "icon-sm", tooltip: "Close  esc", onClick: (_e, cx) => this.closeFind(cx) })),
       )
@@ -1243,7 +1244,7 @@ export default class Code {
   statusRow(k, d) {
     const f = d.facts;
     const lang = d.ext ? (LANG[d.ext] ?? d.ext) : "";
-    const [words, color] = d.dirty && this.unbacked(d) ? ["Unsaved · not backed up · ⌘S", k.warning] : d.dirty ? ["Unsaved · ⌘S", k.warning] : d.readonly ? ["Read-only", k.mutedFg] : MD.test(d.file) && d.mdMode === "preview" ? ["Markdown preview", k.mutedFg] : ["", k.mutedFg];
+    const [words, color] = d.dirty && this.unbacked(d) ? [`Unsaved · not backed up · ${ownKey("cmd-s")}`, k.warning] : d.dirty ? [`Unsaved · ${ownKey("cmd-s")}`, k.warning] : d.readonly ? ["Read-only", k.mutedFg] : MD.test(d.file) && d.mdMode === "preview" ? ["Markdown preview", k.mutedFg] : ["", k.mutedFg];
     return h_flex()
       .h(22)
       .flex_none()
@@ -1260,7 +1261,7 @@ export default class Code {
   }
 
   body(k, d) {
-    if (!d) return Empty({ icon: "file-text", title: "No file open", description: this.panel ? "Click a file in Files, or press ⌘P to go to one." : "No file given." });
+    if (!d) return Empty({ icon: "file-text", title: "No file open", description: this.panel ? `Click a file in Files${keyFor("cockpit.goto") ? `, or press ${keyText(keyFor("cockpit.goto"))} to go to one` : ""}.` : "No file given." });
     if (d.error === "gone") return Empty({ icon: "file-text", title: "This file is no longer there", description: tilde(d.file), action: Button("code-gone", { label: "Close", variant: "outline", size: "sm", onClick: (_e, cx) => this.closeTab(d.file, cx, true) }) });
     if (d.error === "binary") return Empty({ icon: "image", title: "A binary file", description: "There is no text to show." });
     if (!d.code) return v_flex().flex_1().p(16).gap(10).children([0.6, 0.85, 0.45, 0.7, 0.5].map((w) => Skeleton({ w: `${w * 100}%`, h: 12 })));

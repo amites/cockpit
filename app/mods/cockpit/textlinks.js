@@ -19,8 +19,9 @@ const ONLY_REL = new RegExp(String.raw`^${REL}$`);
 // A first segment shaped like a host (`github.com/acme/x.md`) is a URL without its scheme, not a folder.
 const HOSTLIKE = /^[\w-]+(?:\.[\w-]+)+\//;
 const IMAGE = new RegExp(String.raw`(?<![\w:/.~@%+\-])(?:${NATIVE}|(?:~|\/${SEGMENT})(?:\/${SEGMENT})*)\.(?:png|jpe?g|gif|webp)(?![\w.])`, "gi");
-// What Markdown already holds as code or links is left as it is.
-const KEPT = /(`[^`\n]+`|\[[^\]\n]*\]\([^)\n]*\)|<[a-z][a-z0-9+.-]*:[^>\s]+>)/i;
+// What Markdown already holds as code or links is left as it is. No part reads past the next bracket it could start
+// on, so a line full of `[`, `[x](` or `<a:` takes one pass rather than one per bracket.
+const KEPT = /(`[^`\n]+`|\[[^[\]\n]*\]\([^)[\]\n]*\)|<[a-z][a-z0-9+.-]*:[^<>\s]+>)/i;
 // Sentence punctuation after a path or a URL is not part of it.
 const TRAILING = /[.,;:!?'"]+$/;
 
@@ -153,6 +154,10 @@ function linkRefs(text, repo) {
   });
 }
 
+/** The texts linked lately: a chat draws the same messages on every frame. */
+const LINKED = new Map();
+const LINKED_MAX = 600;
+
 /**
  * Markdown with its bare URLs and paths as links, and a code span holding only one wrapped in a link. With `cwd`, a
  * path relative to it links too, to the file under it; without, it stays text. With `refs` (the `{host, path}` of the
@@ -160,9 +165,16 @@ function linkRefs(text, repo) {
  * to its own; left out, no reference links.
  */
 export function linkify(text, { cwd = null, refs } = {}) {
-  const linked = linkPaths(text, cwd);
-  if (refs === undefined) return linked;
-  return linked.split(KEPT).map((part, i) => (i % 2 === 1 ? part : linkRefs(part, refs))).join("");
+  const source = String(text ?? "");
+  // The folder and repository it is read against are part of what is cached: the same words link differently under each.
+  const key = `${cwd ?? ""}\0${refs === undefined ? "-" : refs ? `${refs.host}/${refs.path}` : "?"}\0${source}`;
+  const known = LINKED.get(key);
+  if (known !== undefined) return known;
+  const paths = linkPaths(source, cwd);
+  const out = refs === undefined ? paths : paths.split(KEPT).map((part, i) => (i % 2 === 1 ? part : linkRefs(part, refs))).join("");
+  if (LINKED.size >= LINKED_MAX) LINKED.delete(LINKED.keys().next().value);
+  LINKED.set(key, out);
+  return out;
 }
 
 function linkPaths(text, cwd) {

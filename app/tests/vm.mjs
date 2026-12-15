@@ -30,6 +30,8 @@ export function drawing(state = new Map()) {
       shared: (key) => state.get(key),
       setShared: (key, value) => state.set(key, value),
       settings: () => ({ zoom: 1 }),
+      // No keys bound: a tooltip reads without one (keymap.js asks for them since the PC keymap).
+      keys: () => [],
       window: () => ({ platform: "macos" }),
       theme: () => ({ foreground: "#eeeeee", muted: "#aaaaaa", dim: "#888888", background: "#101010", border: "#333333" }),
     },
