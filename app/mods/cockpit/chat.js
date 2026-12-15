@@ -1485,6 +1485,27 @@ export default class Chat {
     this.clearBox();
   }
 
+  /** Whether `text` is a `/` command this chat mirrors into its terminal's box: typed there, or about to be. */
+  mirrored(text) {
+    if (this.session() || !this.row() || !text.startsWith("/") || text.includes("\n")) return false;
+    return Boolean(this.mirror?.text || this.mirror?.timer);
+  }
+
+  /**
+   * Runs the `/` command `text` in the terminal it is mirrored into: the box there is brought to `text` (typing only what
+   * it lacks) and ⏎ pressed, never typed after itself. The words leave this box; files stay for the next prompt.
+   */
+  mirrorRun(text, cx) {
+    this.mirror?.timer?.cancel?.();
+    this.mirror = { text: this.mirror?.text ?? null };
+    this.hintsOff = null;
+    this.typedOutside = null;
+    this.setBox("");
+    this.drafts.delete(this.target);
+    if (this.mirror.text === text) return this.pressKeys(["enter"], cx, () => (this.mirror = null));
+    this.mirrorType(text, cx, (cx) => this.pressKeys(["enter"], cx, () => (this.mirror = null)));
+  }
+
   /** ⎋ on a mirrored command: the terminal's box and this one empty together. */
   mirrorOff(cx) {
     this.mirror?.timer?.cancel?.();
@@ -1856,6 +1877,9 @@ export default class Chat {
   send(cx, how = "click") {
     // A command mirrored into a terminal is run there: ⏎ is the terminal's.
     if (this.mirror?.text && this.hints().kind === "mirror") return this.mirrorEnter(cx);
+    // Its box holds the command already, or will a beat from now, with no menu read back: it runs there too. Sent as a
+    // prompt as well, it would be typed after its own copy (`/clear/clear`).
+    if (this.mirrored(this.input.value().trim())) return this.mirrorRun(this.input.value().trim(), cx);
     // ⏎ with a hint showing completes it: a half-typed command is never sent.
     if (how === "key" && this.hints().items.length > 0) {
       this.complete(this.hints().items[0].put, cx);
