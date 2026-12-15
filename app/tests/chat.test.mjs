@@ -170,7 +170,11 @@ async function subjectFixture({ focusedOn = "t41", answers = {}, views = {} } = 
         subscriptions.push(sub);
         return sub;
       },
-      act: async (app, action, args) => (acts.push([app, action, args]), answers[`${app} ${action}`] ?? { note: "ok" }),
+      act: async (app, action, args) => {
+        acts.push([app, action, args]);
+        const answer = answers[`${app} ${action}`];
+        return (typeof answer === "function" ? answer(args) : answer) ?? { note: "ok" };
+      },
       view: async (name, args) => (calls.push(["view", name, args]), views[name] ?? null),
       openUrl: () => {},
       sleep: async () => {},
@@ -213,7 +217,7 @@ async function subjectFixture({ focusedOn = "t41", answers = {}, views = {} } = 
   Object.assign(chat, { drafts: new Map(), sends: new Map(), edits: new Map(), files: [], target: undefined, limit: null, model: { row: () => null, value: null }, input: { value: () => typed, set_value: (t) => (typed = t), focus() {} } });
   const work = [];
   const cx = { notify() {}, spawn: (f) => work.push(f(cx)), timer: { after: () => {} } };
-  return { mod, chat, cx, calls, acts, shared, focus, subscriptions, type: (t) => (typed = t), settled: () => Promise.all(work) };
+  return { mod, chat, cx, calls, acts, answers, shared, focus, subscriptions, type: (t) => (typed = t), settled: () => Promise.all(work) };
 }
 
 const plain = (v) => JSON.parse(JSON.stringify(v));
@@ -787,14 +791,17 @@ test("a / command typed for a terminal agent is mirrored into its box, run there
   assert.equal(f.chat.input.value(), "");
 });
 
-test("⏎ on a mirrored / command with no menu read back runs it in the terminal, never types it after itself", async () => {
+test("⏎ on a mirrored / command with no menu read back runs it in the terminal once, never types it after itself", async () => {
   const f = await subjectFixture();
   const timers = [];
   const cx = { notify() {}, spawn: f.cx.spawn, timer: { after: (ms, fn) => (timers.push([ms, fn]), { cancel() { timers.length = 0; } }) } };
   f.chat.watch("t41", cx);
   f.chat.value = { agent: { terminal: "app:t41", status: "idle" }, session: {}, messages: [] };
   f.chat.model.row = () => ({ terminal: "app:t41", status: "idle" });
-  const sent = () => f.acts.filter((a) => a[0] === "queue");
+  const queued = () => f.acts.filter((a) => a[0] === "queue");
+  const steps = (from) => plain(f.acts.slice(from).map((a) => [a[1], a[2][0].terminal, a[2][0].text ?? a[2][0].keys]));
+  const RUN = [["type", "app:t41", "/clear"], ["keys", "app:t41", ["enter"]]];
+
   // Mirrored already: its box holds "/clear", the menu has not come back.
   f.type("/clear");
   f.chat.mirrorSync(cx);
@@ -802,23 +809,57 @@ test("⏎ on a mirrored / command with no menu read back runs it in the terminal
   await f.settled();
   assert.equal(f.chat.mirror?.text, "/clear");
   assert.notEqual(f.chat.hints().kind, "mirror", "no menu read back");
-  const before = f.acts.length;
+  let at = f.acts.length;
   f.chat.send(cx, "key");
   await f.settled();
-  assert.deepEqual(plain(f.acts.slice(before)), [["agents", "keys", [{ terminal: "app:t41", keys: ["enter"], source: "chat:key" }]]], "only ⏎, in its terminal");
-  assert.equal(sent().length, 0, "nothing goes through the queue");
-  assert.equal(f.chat.input.value(), "", "the box empties");
+  assert.deepEqual(steps(at), RUN, "brought to the command (the hub types what it lacks), then ⏎, in its terminal");
+  assert.equal(queued().length, 0, "nothing goes through the queue");
+  assert.equal(f.chat.input.value(), "", "the box empties once it ran");
   assert.equal(f.chat.mirror, null);
-  // ⏎ inside the beat: the copy has not gone yet, so it is typed once, then ⏎, and the beat types nothing more.
+
+  // ⏎ inside the beat: the beat is called off and the command goes once.
   f.type("/clear");
   f.chat.mirrorSync(cx);
   assert.equal(timers.length, 1);
-  const at = f.acts.length;
+  at = f.acts.length;
   f.chat.send(cx, "key");
   await f.settled();
   assert.equal(timers.length, 0, "the beat is called off");
-  assert.deepEqual(plain(f.acts.slice(at).map((a) => [a[1], a[2][0].text ?? a[2][0].keys])), [["type", "/clear"], ["keys", ["enter"]]]);
-  assert.equal(sent().length, 0);
+  assert.deepEqual(steps(at), RUN);
+
+  // ⏎ while the copy is on its way: the run waits for it, and the copy landing late changes nothing.
+  let land;
+  const slow = new Promise((resolve) => (land = resolve));
+  f.answers["agents type"] = () => (delete f.answers["agents type"], slow);
+  f.type("/clear");
+  f.chat.mirrorSync(cx);
+  for (const [, fn] of timers.splice(0)) fn(cx);
+  assert.ok(f.chat.mirrorPending, "a copy on its way");
+  at = f.acts.length;
+  f.chat.send(cx, "key");
+  await Promise.resolve();
+  assert.equal(f.acts.length, at, "nothing more until the copy lands");
+  land({ ok: true });
+  await f.settled();
+  assert.deepEqual(steps(at), RUN);
+  assert.equal(f.chat.mirror, null, "the late copy does not bring the mirror back");
+
+  // A refused ⏎ keeps the words, and the retry runs it again rather than typing it after itself.
+  f.answers["agents keys"] = { error: "agents: busy" };
+  f.type("/clear");
+  f.chat.mirror = { text: "/clear" };
+  f.chat.send(cx, "key");
+  await f.settled();
+  assert.equal(f.chat.input.value(), "/clear", "the words stay");
+  assert.equal(f.chat.sent?.state ?? f.chat.sends.get(f.chat.target)?.state, "failed");
+  assert.equal(f.chat.mirror?.text, "/clear", "still in its box");
+  delete f.answers["agents keys"];
+  at = f.acts.length;
+  f.chat.retry(cx);
+  await f.settled();
+  assert.deepEqual(steps(at), RUN);
+  assert.equal(queued().length, 0);
+
   // Files in the box stay for the next prompt.
   f.type("/clear");
   f.chat.mirror = { text: "/clear" };
@@ -826,7 +867,20 @@ test("⏎ on a mirrored / command with no menu read back runs it in the terminal
   f.chat.send(cx, "key");
   await f.settled();
   assert.deepEqual(plain(f.chat.files), ["/work/acme/api/README.md"]);
-  assert.equal(sent().length, 0);
+
+  // An edited queued prompt and an answer to a question keep their own paths.
+  f.chat.files = [];
+  f.type("/clear");
+  f.chat.mirror = { text: "/clear" };
+  f.chat.edits.set(f.chat.target, { id: "q1", draft: null });
+  f.chat.send(cx, "key");
+  await f.settled();
+  assert.deepEqual(plain(queued().at(-1)), ["queue", "edit", ["app:t41", "q1", "/clear"]]);
+  f.chat.edits.clear();
+  f.chat.model.row = () => ({ terminal: "app:t41", status: "blocked", question: { asks: true } });
+  f.type("/clear");
+  f.chat.mirror = { text: "/clear" };
+  assert.equal(f.chat.mirrored("/clear"), false, "a question waits: the words answer it");
 });
 
 test("a dialog in the terminal takes the keys and answers from its card; a driven session's / command goes through the queue", async () => {
