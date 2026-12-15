@@ -1437,13 +1437,17 @@ export default class Chat {
     if (row.status === "blocked" || this.dialog()) return;
     this.mirror?.timer?.cancel?.();
     const want = slash ? text : "";
-    this.mirror = { ...(this.mirror ?? {}), timer: cx.timer.after(MIRROR_MS, (cx) => this.mirrorType(want, cx)) };
+    this.mirror = { ...(this.mirror ?? {}), timer: cx.timer.after(MIRROR_MS, (cx) => ((this.mirror = { ...(this.mirror ?? {}), timer: null }), this.mirrorType(want, cx))) };
   }
 
   /** Types `text` into the subject's box through the hub (empty: empties it), and notes why it was refused. */
   mirrorType(text, cx, then = null) {
     const terminal = this.row()?.terminal;
     if (!terminal) return;
+    // Only the latest typing says what the box holds: one that a later one (or a command run) overtook changes nothing.
+    const seq = (this.mirrorSeq = (this.mirrorSeq ?? 0) + 1);
+    let landed;
+    this.mirrorPending = new Promise((resolve) => (landed = resolve));
     cx.spawn(async (cx) => {
       let r;
       try {
@@ -1451,6 +1455,9 @@ export default class Chat {
       } catch (e) {
         r = { error: String(e?.message ?? e) };
       }
+      landed();
+      if (this.mirrorSeq !== seq) return;
+      this.mirrorPending = null;
       if (r?.error) {
         this.mirror = { text: null, off: text, why: String(r.error).replace(/^[a-z_]+: /, "") };
       } else {
@@ -1485,25 +1492,58 @@ export default class Chat {
     this.clearBox();
   }
 
-  /** Whether `text` is a `/` command this chat mirrors into its terminal's box: typed there, or about to be. */
+  /**
+   * Whether `text` is a `/` command this chat mirrors into its terminal's box: typed there, about to be, or on its way.
+   * An edited queued prompt and an answer to a question keep their own paths.
+   */
   mirrored(text) {
-    if (this.session() || !this.row() || !text.startsWith("/") || text.includes("\n")) return false;
-    return Boolean(this.mirror?.text || this.mirror?.timer);
+    if (this.session() || !this.row() || this.row()?.question || this.edits.has(this.target)) return false;
+    if (!text.startsWith("/") || text.includes("\n")) return false;
+    return Boolean(this.mirror?.text || this.mirror?.timer || this.mirrorPending);
   }
 
   /**
-   * Runs the `/` command `text` in the terminal it is mirrored into: the box there is brought to `text` (typing only what
-   * it lacks) and ⏎ pressed, never typed after itself. The words leave this box; files stay for the next prompt.
+   * Runs the `/` command `text` in the terminal it is mirrored into, once: after any copy still on its way, the box there
+   * is brought to `text` (the hub types only what it lacks) and ⏎ pressed, in the terminal of the subject it was typed
+   * for. The words leave this box only once it ran, and only if unchanged; files stay for the next prompt.
    */
   mirrorRun(text, cx) {
+    const terminal = this.row()?.terminal;
+    const subject = this.target;
+    const before = this.mirrorPending;
     this.mirror?.timer?.cancel?.();
-    this.mirror = { text: this.mirror?.text ?? null };
+    const seq = (this.mirrorSeq = (this.mirrorSeq ?? 0) + 1);
+    this.mirror = { text: this.mirror?.text ?? null, running: true };
+    this.mirrorPending = null;
     this.hintsOff = null;
-    this.typedOutside = null;
-    this.setBox("");
-    this.drafts.delete(this.target);
-    if (this.mirror.text === text) return this.pressKeys(["enter"], cx, () => (this.mirror = null));
-    this.mirrorType(text, cx, (cx) => this.pressKeys(["enter"], cx, () => (this.mirror = null)));
+    this.sends.set(subject, { state: "sending" });
+    cx.spawn(async (cx) => {
+      let why = null;
+      let inBox = false;
+      try {
+        await before;
+        const typed = await hub.act("agents", "type", [{ terminal, text, source: "chat:type" }]);
+        if (typed?.error) why = typed.error;
+        else {
+          inBox = true;
+          const pressed = await hub.act("agents", "keys", [{ terminal, keys: ["enter"], source: "chat:key" }]);
+          if (pressed?.error) why = pressed.error;
+        }
+      } catch (e) {
+        why = String(e?.message ?? e);
+      }
+      why = why && String(why).replace(/^[a-z_]+: /, "");
+      // ⏎ refused with the command in its box: it is still mirrored there, so a retry runs it rather than typing it again.
+      if (this.mirrorSeq === seq) this.mirror = !why ? null : inBox ? { text } : { text: null, off: text, why };
+      if (why) this.sends.set(subject, { state: "failed", why });
+      else {
+        this.sends.delete(subject);
+        this.typedOutside = null;
+        this.forget(subject, text);
+      }
+      cx.notify();
+    });
+    cx.notify();
   }
 
   /** ⎋ on a mirrored command: the terminal's box and this one empty together. */
