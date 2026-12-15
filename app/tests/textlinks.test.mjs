@@ -195,3 +195,24 @@ test("a PR or MR page names its repository", () => {
   assert.deepEqual(repoOfReview("https://gitlab.acme.example/eng/platform/api/-/merge_requests/3"), GL);
   assert.equal(repoOfReview("https://acme.example/docs"), null);
 });
+
+test("a long line of brackets links in one pass, and what it keeps is unchanged", () => {
+  for (const unit of ["[", "[x](", "<a:b"]) {
+    const line = unit.repeat(Math.ceil(40_000 / unit.length));
+    const started = performance.now();
+    assert.equal(linkify(line), line);
+    assert.ok(performance.now() - started < 50, `${unit} × ${line.length} took ${Math.round(performance.now() - started)} ms`);
+  }
+  const kept = "[a [b](https://acme.example/b) and [c](https://en.wikipedia.org/wiki/Foo_(bar)) <https://acme.example/c>";
+  assert.equal(linkify(kept), kept);
+});
+
+test("the same text links under each folder and repository it is read against, not as cached for another", () => {
+  const text = "Edit lib/q.ex and see #7.";
+  assert.equal(linkify(text, { cwd: "/r/a" }), "Edit [lib/q.ex](file:///r/a/lib/q.ex) and see #7.");
+  assert.equal(linkify(text, { cwd: "/r/b" }), "Edit [lib/q.ex](file:///r/b/lib/q.ex) and see #7.");
+  assert.equal(linkify(text), "Edit lib/q.ex and see #7.");
+  assert.equal(linkify(text, { refs: GH }), "Edit lib/q.ex and see [#7](https://github.com/acme/api/issues/7).");
+  assert.equal(linkify(text, { refs: GL }), "Edit lib/q.ex and see [#7](https://gitlab.acme.example/eng/platform/api/-/issues/7).");
+  assert.equal(linkify(text, { refs: null }), "Edit lib/q.ex and see #7.");
+});

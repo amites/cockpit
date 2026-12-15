@@ -12,7 +12,7 @@ import * as hub from "./hub.js";
 import { take } from "./person.js";
 import { sharing } from "./feed.js";
 import { openCode } from "./code.js";
-import { tokens, alpha, TEXT, RADIUS, Icon, Badge, Button, Kbd, Tabs, Empty, Toaster, Spinner, Overline, openMenu, PanelFull } from "./ui.js";
+import { tokens, alpha, TEXT, RADIUS, Icon, Badge, Button, Kbd, Tabs, Empty, Toaster, Spinner, Overline, openMenu, PanelFull, keysIn } from "./ui.js";
 import { Pills } from "./pills.js";
 import { where } from "./projects.js";
 import { DiffView } from "./diff.js";
@@ -685,7 +685,7 @@ export default class Review {
     const viewed = Boolean(cursorFile && this.diff.viewed.has(cursorFile.path));
     // Cockpit puts its keys on the buttons; Cockpit Chat keeps them in the tooltips alone.
     const chat = layoutName() === "cockpit-chat";
-    const withKey = (text, key) => (chat ? `${text}  ${key}` : text);
+    const withKey = (text, key) => (chat ? `${text}  ${keysIn(key)}` : text);
     return h_flex().h(48).flex_none().px(12).gap(10).items_center().border_t_1().border_color(k.border)
       .when(Boolean(cursorFile) && !this.diff.composer, (e) => e.child(Button("review-viewed", {
         label: narrow ? undefined : viewed ? "Viewed" : "Mark viewed",

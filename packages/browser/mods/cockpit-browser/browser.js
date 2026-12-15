@@ -293,11 +293,12 @@ export function focusHeld(now = Date.now()) {
   return taken === "steal" && (w.restores[focused()?.pane] ?? 0) < MAX_RESTORES;
 }
 
-/** The browser waiting in a tab, as its pane id, or null. */
-export function waitingIn(tab) {
+/** The browser waiting in a tab, as its pane id, or null. `list` is the host's panes when the caller read them already
+ * (the sidebar reads them once per render, not once per agent row); nothing is read while no browser waits. */
+export function waitingIn(tab, list) {
   const w = globalThis.cockpitBrowserWatch;
-  if (!tab || !w) return null;
-  const list = panes() ?? [];
+  if (!tab || !w || !Object.keys(w.pending).length) return null;
+  list = list ?? panes() ?? [];
   return Object.keys(w.pending).find((id) => list.some((p) => p.pane === id && p.tab === tab)) ?? null;
 }
 
