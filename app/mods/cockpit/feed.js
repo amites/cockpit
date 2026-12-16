@@ -15,6 +15,13 @@ export const BEAT_MS = 3000;
  */
 export const STALL_MS = 12_000;
 
+/**
+ * How long a live subscription may go without a line from the hub, which writes one at least every 10 s, before a
+ * member opens it again: its owner can beat on while the task reading it stopped running, and the hub then ends it
+ * without a word reaching the feed. Past hub.js's own QUIET_MS, so a subscription that can still restart itself does.
+ */
+export const QUIET_MS = 45_000;
+
 const feeds = () => (globalThis.cockpitFeeds ??= new Map());
 
 /** The arguments a view is followed with, in one shape per meaning: null and {} both mean none. */
@@ -128,11 +135,20 @@ function take(f, m, cx, open, now) {
 const fresh = (m, t) => !m.left && t - m.beat <= 2 * BEAT_MS;
 
 /**
- * The feed wants a new owner: its subscription was stopped outside or stalled short of live, its owner went silent for
- * two beats, or it has none and no member a leaving owner named is still within its beat to take it.
+ * Whether the feed's subscription is live but has heard nothing from the hub for longer than its heartbeats allow, by
+ * the handle's own `heard` (hub.subscribe's); a handle that does not say is taken at its word.
+ */
+function quiet(sub, t) {
+  const heard = sub?.handle?.heard;
+  return sub?.state === "live" && typeof heard === "number" && t - heard > QUIET_MS;
+}
+
+/**
+ * The feed wants a new owner: its subscription was stopped outside, stalled short of live or went quiet live, its owner
+ * went silent for two beats, or it has none and no member a leaving owner named is still within its beat to take it.
  */
 function orphaned(f, m, t) {
-  if (f.sub?.handle?.stopped || (f.sub && f.sub.state !== "live" && t - f.sub.heard > STALL_MS)) return true;
+  if (f.sub?.handle?.stopped || (f.sub && f.sub.state !== "live" && t - f.sub.heard > STALL_MS) || quiet(f.sub, t)) return true;
   if (f.owner) return f.owner !== m && t - f.owner.beat > 2 * BEAT_MS;
   return !(f.handoff && f.handoff.to !== m && t - f.handoff.at <= BEAT_MS);
 }

@@ -22,9 +22,11 @@ must be here first.
 - Fix: images attached to a chat message show as pictures in the sent message instead of `[Image #1]`, for Claude Code and Codex sessions
 - New: every diagram in Documents (flowcharts, Mermaid, sequence charts, the blueprint) zooms and pans like a map: drag to pan, ⌘ and the wheel or a pinch to zoom about the pointer, and a corner toolbar with −, +, the zoom and Fit; `+`, `-` and `0` work on the diagram in focus
 - New: each side panel view's header has a button to fill the window with the panel and to bring it back to its size, the same toggle as ⌃⌘0 and the activity bar's, and an × beside it that closes the side panel
-- Fix: images attached to a chat message show as pictures in the sent message instead of `[Image #1]`, for Claude Code and Codex sessions
-- New: every diagram in Documents (flowcharts, Mermaid, sequence charts, the blueprint) zooms and pans like a map: drag to pan, ⌘ and the wheel or a pinch to zoom about the pointer, and a corner toolbar with −, +, the zoom and Fit; `+`, `-` and `0` work on the diagram in focus
-- New: each side panel view's header has a button to fill the window with the panel and to bring it back to its size, the same toggle as ⌃⌘0 and the activity bar's, and an × beside it that closes the side panel
+- Fix: the sidebar's agents, Home and the queue no longer stop updating for good when the subscription that feeds them
+  goes quiet (its copy's space closed, its reading task stopped): a live one that hears no heartbeat from the hub for
+  three of them is opened again
+- Fix: an agent whose tab or space was closed leaves the sidebar even before the hub catches up, and going to one that
+  is gone says so instead of doing nothing
 - Fix: a Claude Code command permission taller than its terminal (a long Bash command, often one a hook asks to confirm)
   shows the whole command from the transcript with its choices in Chat, Home and Needs you, when the end its screen
   shows is the one call left open; anything else is still answered in its terminal

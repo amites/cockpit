@@ -625,11 +625,19 @@ export const FIRST_MS = 12_000;
 export const SILENT_MS = 3_000;
 
 /**
+ * How long a live subscription may go without a line from the hub, which writes one at least every 10 s: past three of
+ * them, the task reading it stopped running or its socket went without the read ever ending.
+ */
+export const QUIET_MS = 35_000;
+
+/**
  * Whether the task following the hub is to be given up for a new one: its own timer stopped beating (its context is
- * gone), or getting to the hub took longer than every bounded step together. A wait between tries is neither.
+ * gone), getting to the hub took longer than every bounded step together, or, live, it has heard nothing from the hub
+ * for longer than its heartbeats allow. A wait between tries is none of them.
  */
 export function stuck(state, now) {
-  if (!state.connecting || state.parked) return false;
+  if (state.parked) return false;
+  if (!state.connecting) return now - (state.heard ?? now) > QUIET_MS;
   return now - (state.alive ?? now) > SILENT_MS || now - state.moved > (state.answered ? STUCK_MS : FIRST_MS);
 }
 
@@ -709,6 +717,8 @@ function beatFor(cx, state, tick) {
       b.last = now;
       for (const [st, fn] of b.states) {
         st.beat = now;
+        // Nor is the hub's silence while it slept: its heartbeats get a fresh start.
+        if (slept) st.heard = now;
         fn(later ?? cx);
       }
       watchdog(later ?? cx, slept);
@@ -738,9 +748,9 @@ export function subscribe(cx, { views = [], docs = [], notify = false, focus = n
   if (checking()) return { stopped: true, stop() {} };
   // `beat` moves while the copy lives (a copy the window dropped stops beating); `port` names the hub it is on;
   // `attempt` numbers the task following the hub, `moved` is when it last got anywhere, `answered` whether the hub ever
-  // answered it (live or an error).
+  // answered it (live or an error), `heard` when the hub last wrote a line, a heartbeat too.
   sign();
-  const state = { load: LOAD, stopped: false, parked: false, beat: Date.now(), alive: Date.now(), port: null, attempt: 0, moved: Date.now(), connecting: true, answered: false, opening: new Set(), stop: () => sub.stop(), park: () => park() };
+  const state = { load: LOAD, stopped: false, parked: false, beat: Date.now(), alive: Date.now(), heard: Date.now(), port: null, attempt: 0, moved: Date.now(), connecting: true, answered: false, opening: new Set(), stop: () => sub.stop(), park: () => park() };
   following().add(state);
   const navigation = (globalThis.cockpitRemoteFocus ??= { targets: new Map(), listeners: new Set() });
   const ready = new Set();
@@ -780,6 +790,7 @@ export function subscribe(cx, { views = [], docs = [], notify = false, focus = n
           let wrote = Date.now();
           state.connecting = false;
           state.answered = true;
+          state.heard = Date.now();
           reached();
           onState("live", cx);
           wait = 250;
@@ -800,6 +811,7 @@ export function subscribe(cx, { views = [], docs = [], notify = false, focus = n
               deadline?.cancel();
             }
             if (line === null || !current()) break;
+            state.heard = Date.now();
             // The hub writes at least every 10 s, so answering a line keeps the promise of one every KEEPALIVE_SECS.
             if (Date.now() - wrote >= (KEEPALIVE_SECS - 5) * 1000) {
               await socket.write("\n");
@@ -854,6 +866,8 @@ export function subscribe(cx, { views = [], docs = [], notify = false, focus = n
     }
     if (stuck(state, Date.now())) {
       for (const socket of state.opening) close(socket);
+      // A live one gone quiet: its socket goes with its task, which may never run again to close it.
+      if (!state.connecting) close(state.socket);
       follow(cx);
     }
   });
@@ -861,6 +875,10 @@ export function subscribe(cx, { views = [], docs = [], notify = false, focus = n
     /** Whether it is stopped, by its copy or by the watchdog. */
     get stopped() {
       return state.stopped;
+    },
+    /** When the hub last wrote to it, a heartbeat too: a live one quiet past QUIET_MS no longer hears it. */
+    get heard() {
+      return state.heard;
     },
     stop() {
       state.stopped = true;

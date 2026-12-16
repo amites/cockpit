@@ -433,6 +433,10 @@ test("a task is given up when its own timer goes quiet or its steps outlast ever
   assert.equal(hub.stuck(at({ moved: now - 12_000 }), now), false, "a 10 s step that is still bounded");
   assert.equal(hub.stuck(at({ moved: now - hub.STUCK_MS - 1 }), now), true, "longer than every step together");
   assert.equal(hub.stuck(at({ connecting: false, alive: 0 }), now), false, "a live subscription is no task to give up");
+  assert.equal(hub.stuck(at({ connecting: false, heard: now - 10_000 }), now), false, "live, heartbeats arriving");
+  assert.equal(hub.stuck(at({ connecting: false, heard: now - hub.QUIET_MS - 1 }), now), true, "live, but the hub's heartbeats stopped reaching it");
+  assert.equal(hub.stuck(at({ connecting: false, parked: true, heard: 0 }), now), false, "parked by the watchdog: its beat follows again");
+  assert.ok(hub.QUIET_MS > 30_000 && hub.QUIET_MS < 65_000, "past three of the hub's 10 s heartbeats, before the read's own 65 s");
   assert.ok(hub.STUCK_MS > 20_000, "longer than the largest bounded step, a hub start included");
   assert.equal(hub.stuck(at({ answered: false, moved: now - 9_000 }), now), false, "a first step still within its bound");
   assert.equal(hub.stuck(at({ answered: false, moved: now - hub.FIRST_MS - 1 }), now), true, "a first try the hub never answered");

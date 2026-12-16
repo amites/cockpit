@@ -7,7 +7,7 @@ import { h_flex, v_flex, InputState } from "gpui-base";
 import { run, notify, openOverlay, agents, shared, setShared } from "herdr";
 import * as hub from "./hub.js";
 import { sharing } from "./feed.js";
-import { rowsOf, answerPayload, changed, CHANGED, agentStatus } from "./fleet.js";
+import { rowsOf, answerPayload, changed, CHANGED, agentStatus, present, gone, GONE } from "./fleet.js";
 import { tokens, alpha, TEXT, RADIUS, Icon, Spinner, ChoiceKey, Badge, Button, Checkbox, Chip, Mono, Markdown, TextField, dur, openMenu, iconOf, keysIn } from "./ui.js";
 import { showWork, layoutName, readInChat, pinChat, PENDING_VIEW } from "./screens.js";
 import { QuotaGroups } from "./usage.js";
@@ -228,9 +228,12 @@ export class AgentsModel {
     this.sub?.stop();
   }
 
-  /** The hub's rows; while it doesn't answer, Herdr's own agents (status, title, place), so none vanishes. */
+  /**
+   * The hub's rows, less those whose terminal Herdr no longer has; while it doesn't answer, Herdr's own agents (status,
+   * title, place), so none vanishes.
+   */
   get rows() {
-    if (!this.down || this.value?.remote) return rowsOf(this.value);
+    if (!this.down || this.value?.remote) return present(rowsOf(this.value));
     return herdrRows();
   }
 
@@ -369,6 +372,8 @@ export class AgentsModel {
   go(cx, row, person = true) {
     // A session cockpit drives has no terminal: it is read in Cockpit Chat.
     if (row.driven) return readInChat(row.terminal, null, person);
+    // Herdr's agent.focus says nothing of a terminal it no longer has: the person is told instead.
+    if (gone(row)) return notify(GONE);
     // An agent picked on purpose, the one in front too: the chat follows it again.
     pinChat(null);
     run("agent.focus", { terminal: row.address });
