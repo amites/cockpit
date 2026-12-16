@@ -466,9 +466,12 @@ export default class Chat {
         else panelFollows(this.target);
         this.inFrontNow(cx);
         this.asked(cx);
-        this.followTab();
-        this.keepBox();
-        this.focusBox();
+        // A turn that put the tab's panes up gives them the keyboard: the box looks again from the next turn, as at first.
+        if (this.followTab() === TAB_VIEW) this.lastFront = null;
+        else {
+          this.keepBox();
+          this.focusBox();
+        }
         // The setting or the theme changed: the box is made again with its text and cursor.
         if (this.input.sync?.(markdownBox())) cx.notify();
         // With no agent to read, the box is Start work: what it holds is planned on this clock.
@@ -482,7 +485,8 @@ export default class Chat {
   /**
    * The work area shows what the tab in front holds (`viewFor`): the conversation when an agent runs there, else the tab's
    * panes, which then have the keyboard. Looked at each turn, so the Herdr keys, a click on a space and an agent exiting
-   * all land here; `showTab` already puts the right screen up, and `viewFor` then has nothing to change.
+   * all land here; `showTab` already puts the right screen up, and `viewFor` then has nothing to change. Answers the
+   * screen it put up, else null.
    */
   followTab() {
     const f = focused();
@@ -497,9 +501,10 @@ export default class Chat {
     const before = this.lastTab;
     this.lastTab = now;
     const want = viewFor({ before, now });
-    if (!want || want === view) return;
+    if (!want || want === view) return null;
     show(want);
     if (want === TAB_VIEW && f) run("pane.focus", f.pane ? { pane: f.pane } : { terminal: f.terminal });
+    return want;
   }
 
   /** The box takes the keyboard back from the browser the side panel shows beside the agent: the chat keeps it. */
