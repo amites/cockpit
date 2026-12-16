@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, beforeEach } from "node:test";
 
-import { normalize, keyOf, join, sharing, together, feedsNow, BEAT_MS, STALL_MS } from "../mods/cockpit/feed.js";
+import { normalize, keyOf, join, sharing, together, feedsNow, BEAT_MS, STALL_MS, QUIET_MS } from "../mods/cockpit/feed.js";
 
 // A copy's async context: its tasks run and its timers fire every few ms. `drop()` stops its timers, as Herdr does for a
 // copy a layout switch drops, while a task already waiting on a promise still wakes when another copy resolves it;
@@ -192,6 +192,59 @@ function stoppedHub() {
   };
   return { opened, open };
 }
+
+// hub.subscribe whose handle says when the hub last wrote, as the real one does: `hear()` is a heartbeat on every live
+// one, and a subscription whose task stopped running hears nothing more without ever saying so.
+function heartbeatHub(clock) {
+  const opened = [];
+  const open = (cx, opts, onMessage, onState) => {
+    const sub = { onMessage, heard: clock(), stopped: false, dead: false, stop() { this.stopped = true; } };
+    opened.push(sub);
+    queueMicrotask(() => (onState("live", cx), onMessage({ view: "agents", value: opened.length }, cx)));
+    return sub;
+  };
+  const hear = () => opened.filter((s) => !s.stopped && !s.dead).forEach((s) => (s.heard = clock()));
+  return { opened, open, hear };
+}
+
+test("a live subscription that went quiet while its owner beats on is opened again, and every copy follows the new one", async (t) => {
+  let now = 1_000;
+  const clock = () => now;
+  const h = heartbeatHub(clock);
+  const seen = [[], []];
+  const members = [context(), context()].map((cx, i) => join(cx, "agents", null, (m) => seen[i].push(m.value), () => {}, h.open, clock));
+  t.after(() => members.forEach((m) => m.stop()));
+  await tick();
+  assert.equal(h.opened.length, 1);
+  // The task reading it stopped running (its space was closed): no heartbeat, no state, never stopped.
+  h.opened[0].dead = true;
+  for (let s = 0; s * 1000 <= QUIET_MS; s += 1) {
+    now += 1000;
+    h.hear();
+    await tick(5);
+  }
+  await tick();
+  assert.equal(h.opened.length, 2, "opened again once quiet past QUIET_MS");
+  assert.equal(h.opened[0].stopped, true, "the quiet one is closed once the new one sent");
+  h.opened[1].onMessage({ view: "agents", value: "fresh" });
+  await tick();
+  assert.deepEqual(seen.map((s) => s.at(-1)), ["fresh", "fresh"]);
+});
+
+test("a live subscription the hub keeps writing to is never opened again, however long nothing changes", async (t) => {
+  let now = 1_000;
+  const clock = () => now;
+  const h = heartbeatHub(clock);
+  const members = [context(), context()].map((cx) => join(cx, "agents", null, () => {}, () => {}, h.open, clock));
+  t.after(() => members.forEach((m) => m.stop()));
+  await tick();
+  for (let s = 0; s * 1000 < 3 * QUIET_MS; s += 1) {
+    now += 1000;
+    if (s % 10 === 0) h.hear();
+    await tick(5);
+  }
+  assert.equal(h.opened.length, 1);
+});
 
 test("with the hub down the owner keeps its feed: no copy takes it over and resets the retries", async () => {
   const { opened, open } = stoppedHub();
