@@ -65,7 +65,7 @@ async function fixture({ layout = "cockpit-chat", shown = null, answers = {}, do
     modules.set(name, module);
     return module;
   }
-  const entry = 'export * from "./fleet.js"; export * from "./front.js"; export { AgentsModel, openPlan, planTitle, planNumber } from "./agentsui.js"; export { default as Chat, digitAnswers } from "./chat.js"; export { default as Home } from "./home.js"; export { keyed, unkey } from "./person.js";';
+  const entry = 'export * from "./fleet.js"; export * from "./front.js"; export { AgentsModel, openPlan, planTitle, planNumber } from "./agentsui.js"; export { default as Chat, digitAnswers, boxTakesFocus } from "./chat.js"; export { default as Home } from "./home.js"; export { keyed, unkey } from "./person.js";';
   const module = new SourceTextModule(entry, { context });
   await module.link(load);
   await module.evaluate();
@@ -347,4 +347,20 @@ test("driven mode confirmations name folders with either path separator", async 
     assert.equal(chat.confirm.folder, "api");
     assert.equal(chat.confirm.key, "claude:demo-421");
   }
+});
+
+test("the box takes the keyboard as the window, a tab, a space or the screen comes in front", async () => {
+  const { mod } = await fixture({ shown: "chat" });
+  const at = { active: true, space: "s1", tab: "t1", front: true };
+  const take = (before, now, elsewhere) => mod.boxTakesFocus({ before, now: { ...at, ...now }, elsewhere });
+  assert.equal(take(null, {}), false, "the first look takes nothing");
+  assert.equal(take(at, {}), false, "nothing moved");
+  assert.equal(take(at, { tab: "t2" }), true, "another tab");
+  assert.equal(take(at, { space: "s2" }), true, "another space");
+  assert.equal(take({ ...at, front: false }, {}), true, "back from another screen, or the layout switched");
+  assert.equal(take({ ...at, front: false, active: false }, { tab: "t2" }, true), true, "a move takes it from elsewhere");
+  assert.equal(take({ ...at, active: false }, {}), true, "the window came in front with nothing holding the keyboard");
+  assert.equal(take({ ...at, active: false }, {}, true), false, "the window came in front with a field holding it");
+  assert.equal(take(at, { front: false, tab: "t2" }), false, "another screen is in front");
+  assert.equal(take(at, { active: false, tab: "t2" }), false, "the window is behind");
 });

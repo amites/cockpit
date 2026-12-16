@@ -17,7 +17,7 @@ import { openUrl } from "./hub.js";
 import { openPanel } from "./status.js";
 import { AgentsModel, QuestionCard, DialogCard, UndoRow, oneTimeKey, pendView } from "./agentsui.js";
 import { inFront, windowHidden } from "./front.js";
-import { CHAT_SUBJECT, CHAT_PIN, CHAT_ASK, pinChat, frontAgent } from "./screens.js";
+import { CHAT_SUBJECT, CHAT_PIN, CHAT_ASK, pinChat, frontAgent, layoutName } from "./screens.js";
 import { childTerminals } from "./fleet.js";
 import { followInReview } from "./review.js";
 import { showWhere, markdownBox } from "./projects.js";
@@ -318,6 +318,21 @@ function prReadiness(row) {
   return `${pr.draft ? "Draft · " : ""}${checks} · ${review}`;
 }
 
+/** The layout whose chat screen takes the keyboard on its own. */
+const READING_LAYOUT = "cockpit-chat";
+
+/**
+ * Whether the box takes the keyboard: the window came in front, or the person moved to another tab or space, or the chat
+ * screen (or the layout) came in front. `before` and `now` are {active, space, tab, front}, `front` meaning the chat is the
+ * screen shown in the reading layout. A window coming in front leaves the keyboard where it was when something else had it
+ * (`elsewhere`); a move takes it. The first look (`before` null) is where the chat opened: it takes nothing.
+ */
+export function boxTakesFocus({ before, now, elsewhere = false } = {}) {
+  if (!before || !now?.front || !now.active) return false;
+  if (!before.front || before.space !== now.space || before.tab !== now.tab) return true;
+  return !before.active && !elsewhere;
+}
+
 /** How high an image an answer names is drawn under it. */
 const PICTURE_H = 220;
 
@@ -451,8 +466,14 @@ export default class Chat {
     // ⌘V with no text on the clipboard: its image, if any, rides with the prompt as the + menu's does.
     this.input.on("paste_other", (_e, cx) => this.pasteKey(cx));
     // Where the keyboard is decides which keys the chat binds (`chatContext`): each move draws them again.
-    this.input.on("focus", (_e, cx) => ((this.boxFocused = true), cx?.notify?.()));
-    this.input.on("blur", (_e, cx) => ((this.boxFocused = false), cx?.notify?.()));
+    this.input.on("focus", (_e, cx) => ((this.boxFocused = true), (this.keyboardElsewhere = false), cx?.notify?.()));
+    // A blur in an active window means the keyboard went to another field, a card or a pane: a window coming in front
+    // leaves it there. The box taking it again clears that.
+    this.input.on("blur", (_e, cx) => {
+      this.boxFocused = false;
+      if (win()?.active) this.keyboardElsewhere = true;
+      cx?.notify?.();
+    });
     // Emptied, the box holds the person's words again. Each change draws the hints again, and with them the keys.
     this.input.on("change", (_e, cx) => {
       if (!this.input.value().trim()) this.typedOutside = null;
@@ -472,6 +493,7 @@ export default class Chat {
         this.inFrontNow(cx);
         this.asked(cx);
         this.keepBox();
+        this.focusBox();
         // The setting or the theme changed: the box is made again with its text and cursor.
         if (this.input.sync?.(markdownBox())) cx.notify();
         // With no agent to read, the box is Start work: what it holds is planned on this clock.
@@ -488,6 +510,24 @@ export default class Chat {
     if (!boxTakesBack({ took, answered: this.tookAnswered, now: Date.now() })) return;
     this.tookAnswered = took;
     this.input.focus();
+  }
+
+  /**
+   * The box takes the keyboard as the window, the tab, the space or the screen comes in front (`boxTakesFocus`), with its
+   * draft kept and the caret at the end. A browser that took the keyboard, or the permission card holding it, keeps it.
+   */
+  focusBox() {
+    const f = focused();
+    const w = win();
+    const now = { active: Boolean(w?.active), space: f?.space ?? null, tab: f?.tab ?? null, front: layoutName() === READING_LAYOUT && inFront("chat") };
+    const before = this.lastFront;
+    this.lastFront = now;
+    if (!boxTakesFocus({ before, now, elsewhere: this.keyboardElsewhere || this.cardFocus.is_focused() || this.cancelFocus.is_focused() })) return;
+    if (focusHeld()) return;
+    if (this.boxFocused) return;
+    this.input.focus();
+    const end = this.input.value().length;
+    this.input.set_selected_range({ start: end, end });
   }
 
   /** The subject in front's last send. */
