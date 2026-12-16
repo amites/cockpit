@@ -53,6 +53,36 @@ export function countsOf(value) {
 
 const addressOf = (r) => String(r?.address ?? r?.terminal ?? "").replace(/^app:/, "");
 
+/** What going to an agent whose terminal Herdr no longer has says, instead of nothing. */
+export const GONE = { title: "That agent is gone", body: "Its terminal was closed.", level: "info", timeout: 4000 };
+
+/** The addresses of every terminal Herdr has now, agents first; null while it lists none, or cannot say. */
+function herdrHas() {
+  try {
+    const listed = terminals() ?? [];
+    if (listed.length === 0) return null;
+    return new Set([...(agents() ?? []).map((a) => a.address), ...listed.map((t) => t.address)]);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether this agent's terminal is gone from Herdr (its tab or space was closed) while the hub may still list it. A
+ * session cockpit drives and a runner's agent are never in Herdr's lists, so neither is ever gone here.
+ */
+export function gone(row, has = herdrHas()) {
+  if (!row || row.driven || row.remote || !has) return false;
+  const address = addressOf(row);
+  return Boolean(address) && !has.has(address);
+}
+
+/** The rows whose agents Herdr still has, the driven and the runner's kept: the hub can list a closed one for a while. */
+export function present(rows) {
+  const has = herdrHas();
+  return has ? rows.filter((r) => !gone(r, has)) : rows;
+}
+
 /**
  * The question an agent asks, as {text, kind, choices: [{n, label, description, checked}], cursor (an index), ask,
  * asked}, or null. `ask` (a driven session's) and `asked` (a terminal's fingerprint) name it in its answer; a
@@ -224,6 +254,8 @@ export function stageOf(a) {
 export function goToAgent(agent, person = true) {
   if (!agent) return;
   if (agent.driven) return readInChat(agent.handle ?? agent.terminal, null, person);
+  // Herdr's agent.focus says nothing of a terminal it no longer has: the person is told instead.
+  if (gone(agent)) return notify(GONE);
   // Going to an agent on purpose, even the one in front, is the chat following it again.
   pinChat(null);
   run("agent.focus", { terminal: agent.address });

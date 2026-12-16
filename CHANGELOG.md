@@ -24,6 +24,8 @@ must be here first.
 - Fix: the sidebar's agents, Home and the queue no longer stop updating for good when the subscription that feeds them
   goes quiet (its copy's space closed, its reading task stopped): a live one that hears no heartbeat from the hub for
   three of them is opened again
+- Fix: an agent whose tab or space was closed leaves the sidebar even before the hub catches up, and going to one that
+  is gone says so instead of doing nothing
 - Fix: a Claude Code command permission taller than its terminal (a long Bash command, often one a hook asks to confirm)
   shows the whole command from the transcript with its choices in Chat, Home and Needs you, when the end its screen
   shows is the one call left open; anything else is still answered in its terminal

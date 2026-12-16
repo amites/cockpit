@@ -3,7 +3,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 import { test } from "node:test";
 
-async function fixture(layout = "cockpit", live = null) {
+async function fixture(layout = "cockpit", live = null, listed = null) {
   const calls = [], notices = [];
   const context = createContext({ console });
   const imports = {
@@ -11,7 +11,7 @@ async function fixture(layout = "cockpit", live = null) {
       agents: () => live ?? [{ address: "t7", tab: "tab7", space: "s1", status: "working", title: "Local agent" }],
       spaces: () => [{ id: "s1", tabs: [{ id: "tab7" }] }],
       panes: () => [{ terminal: "runner/t7", tab: "rtab", status: "done" }, { terminal: "runner/t8", tab: "rtab", status: "idle" }],
-      terminals: () => [{ address: "t9", parent: "t7", state: "live", name: "tests", status: "working" }, { address: "t10", parent: "t7", state: "ended", name: "old" }, { address: "t11", parent: "t8", state: "live" }],
+      terminals: () => listed ?? [{ address: "t9", parent: "t7", state: "live", name: "tests", status: "working" }, { address: "t10", parent: "t7", state: "ended", name: "old" }, { address: "t11", parent: "t8", state: "live" }],
       run: (...args) => calls.push(args),
       setShared: (...args) => calls.push(["shared", ...args]),
       shared: key => (key === "layout" ? layout : null),
@@ -269,4 +269,41 @@ test("the terminals an agent started under its own are its live children alone, 
   assert.deepEqual(plain(fleet.childTerminals("")), []);
   const sidebar = Object.create(fleet.Sidebar.prototype);
   assert.deepEqual(plain(sidebar.subRows({}, { address: "t7", remote: "runner" })), [], "a remote row lists none");
+});
+
+test("an agent whose terminal Herdr no longer has leaves the list; driven sessions and a runner's agents stay", async () => {
+  const f = await fixture();
+  const model = { agents: [
+    { address: "t7", terminal: "app:t7", title: "Still here" },
+    { address: "t9", terminal: "app:t9", title: "A terminal, not reporting" },
+    { address: "t12", terminal: "app:t12", title: "Its space was closed" },
+    { address: "s1", terminal: "claude:s1", title: "Driven", driven: true },
+  ] };
+  const agents = Object.create(f.fleet.AgentsModel.prototype);
+  agents.value = model;
+  assert.deepEqual(JSON.parse(JSON.stringify(agents.rows.map((r) => r.terminal))), ["app:t7", "app:t9", "claude:s1"]);
+  agents.value = { remote: "runner", agents: [{ address: "t12", terminal: "app:t12", title: "Runner agent" }] };
+  assert.deepEqual(JSON.parse(JSON.stringify(agents.rows.map((r) => r.address))), ["runner/t12"]);
+});
+
+test("while Herdr lists no terminal, or cannot say, nothing is taken for gone", async () => {
+  const f = await fixture("cockpit", [], []);
+  const agents = Object.create(f.fleet.AgentsModel.prototype);
+  agents.value = { agents: [{ address: "t12", terminal: "app:t12" }] };
+  assert.equal(agents.rows.length, 1);
+  assert.equal(f.fleet.gone({ address: "t12" }), false);
+});
+
+test("going to an agent Herdr no longer has says so instead of doing nothing", async () => {
+  const f = await fixture();
+  const agents = Object.create(f.fleet.AgentsModel.prototype);
+  agents.value = { agents: [{ address: "t12", terminal: "app:t12" }] };
+  const cx = { notify() {} };
+  agents.go(cx, { address: "t12", terminal: "app:t12" });
+  f.fleet.goToAgent({ address: "t12" });
+  assert.equal(f.calls.length, 0, "no focus, no screen switch, nothing marked seen");
+  assert.deepEqual(f.notices.map((n) => n.title), [f.fleet.GONE.title, f.fleet.GONE.title]);
+  f.fleet.goToAgent({ address: "t7" });
+  assert.equal(f.calls[0][0], "agent.focus");
+  assert.equal(f.notices.length, 2);
 });
