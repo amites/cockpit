@@ -783,6 +783,7 @@ export default class Inbox {
     switch (k) {
       case "ctrl-p":
       case "cmd-shift-p":
+      case "ctrl-shift-p":
         this.openPalette(cx);
         return true;
       case "j":
