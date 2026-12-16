@@ -1,0 +1,12 @@
+[
+  {
+    "key": "https://github.com/acme/web/pull/91",
+    "source": "github",
+    "sourceLabel": "GitHub",
+    "title": "Tidy the footer",
+    "ref": "web#91",
+    "url": "https://github.com/acme/web/pull/91",
+    "at": 1793611500000,
+    "fingerprint": {"ci": "PENDING", "review": "REVIEW_REQUIRED", "isDraft": false, "headOid": "c0ffee", "updatedAt": "2026-10-28T09:00:00Z"}
+  }
+]

@@ -221,6 +221,7 @@ impl<'a> Build<'a> {
         acts.push(RowAct::new("work on it", 'n', call("start", vec![pr.clone()])).confirm(format!("start-{}", s(pr, "url"))));
         acts.push(crate::model::archive_act(pr, true));
         acts.push(crate::model::ignore_act(pr));
+        acts.push(crate::model::snooze_act(pr));
         let review = if s(pr, "review").is_empty() { "no review".to_string() } else { s(pr, "review").to_lowercase().replace('_', " ") };
         let ci_state = match running {
             Some(r) => format!("running {}/{}", text(r, "done"), text(r, "total")),

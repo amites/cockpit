@@ -1,6 +1,7 @@
-//! The PRs set aside: archived ones (`cockpit_core::archived`) and ignored ones (`cockpit_core::ignored`) leave the
-//! inbox's sections and counts. An archived PR waits under Archived while the code host still lists it as open; an
-//! ignored one is listed there from its entry until it is restored.
+//! The PRs set aside: archived ones (`cockpit_core::archived`), ignored ones (`cockpit_core::ignored`) and snoozed ones
+//! (`cockpit_core::snoozed`) leave the inbox's sections and counts. An archived PR waits under Archived while the code
+//! host still lists it as open; an ignored one is listed there from its entry until it is restored; a snoozed one waits
+//! under its tab's Snoozed until it moves.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -17,6 +18,7 @@ pub const IN: &str = "archivedIn";
 pub const HIDDEN_AS: &str = "hiddenAs";
 pub const ARCHIVED: &str = "archived";
 pub const IGNORED: &str = "ignored";
+pub const SNOOZED: &str = "snoozed";
 
 /// Where the archived PRs' URLs are kept.
 pub fn path() -> PathBuf {
@@ -36,6 +38,11 @@ pub fn ignored_path() -> PathBuf {
 /// The ignored PRs' entries (`cockpit_core::ignored`, those of kind pr).
 pub fn load_ignored() -> Vec<Value> {
     cockpit_core::ignored::of_kind(&cockpit_core::ignored::load(), cockpit_core::ignored::KIND_PR)
+}
+
+/// The snoozed PRs' entries (`cockpit_core::snoozed`).
+pub fn load_snoozed() -> Vec<Value> {
+    cockpit_core::snoozed::load()
 }
 
 /// The URLs of these ignored entries.
@@ -71,6 +78,44 @@ pub fn split(data: Option<Value>, archived: &[String], ignored: &[String]) -> (O
                 taken.push(item);
             } else if let Some(first) = taken.iter_mut().find(|t| t["url"] == url.as_str()) {
                 first[IN].as_array_mut().expect("set when taken").push(Value::from(name));
+            }
+        }
+        *items = kept;
+    }
+    (Some(data), taken)
+}
+
+/// The inbox document without the PRs still asleep under a snoozed entry (listed with the fingerprint they were snoozed
+/// with), and those PRs once each, marked like `split`'s with `HIDDEN_AS` `SNOOZED`. Run after `split`, so an archived or
+/// ignored PR is never also snoozed.
+pub fn snooze(data: Option<Value>, entries: &[Value]) -> (Option<Value>, Vec<Value>) {
+    let Some(mut data) = data else { return (None, Vec::new()) };
+    if entries.is_empty() {
+        return (Some(data), Vec::new());
+    }
+    // A PR is asleep when any of its listings matches its entry, so every list it is in agrees.
+    let asleep_urls: HashSet<String> = LISTS
+        .iter()
+        .flat_map(|name| data[*name].as_array().into_iter().flatten())
+        .filter(|pr| entries.iter().any(|e| e["key"] == pr["url"] && cockpit_core::snoozed::asleep(e, pr)))
+        .filter_map(|pr| pr["url"].as_str().map(str::to_string))
+        .collect();
+    let asleep = |pr: &Value| pr["url"].as_str().is_some_and(|u| asleep_urls.contains(u));
+    let mut taken: Vec<Value> = Vec::new();
+    for name in LISTS {
+        let Some(items) = data.get_mut(name).and_then(Value::as_array_mut) else { continue };
+        let mut kept = Vec::with_capacity(items.len());
+        for item in items.drain(..) {
+            if !asleep(&item) {
+                kept.push(item);
+            } else if let Some(first) = taken.iter_mut().find(|t| t["url"] == item["url"]) {
+                first[IN].as_array_mut().expect("set when taken").push(Value::from(name));
+            } else {
+                let mut item = item;
+                item[FROM] = Value::from(name);
+                item[IN] = Value::Array(vec![Value::from(name)]);
+                item[HIDDEN_AS] = Value::from(SNOOZED);
+                taken.push(item);
             }
         }
         *items = kept;
@@ -140,5 +185,33 @@ mod tests {
         assert!(kept.unwrap()["direct"].as_array().unwrap().is_empty());
         let why: Vec<(u64, &str)> = taken.iter().map(|p| (p["number"].as_u64().unwrap(), p[HIDDEN_AS].as_str().unwrap())).collect();
         assert_eq!(why, [(1, "archived"), (2, "ignored"), (5, "ignored")], "ignored over archived");
+    }
+
+    #[test]
+    fn snoozed_prs_leave_the_lists_while_unchanged_and_come_back_once_they_move() {
+        let mut moved = pr("web", 3);
+        moved["ci"] = json!("FAILURE");
+        let data = json!({"direct": [pr("api", 1), pr("web", 3)], "mine": [pr("docs", 5)], "team": [pr("api", 1)]});
+        let entries =
+            [cockpit_core::snoozed::pr_entry(&pr("api", 1)), cockpit_core::snoozed::pr_entry(&moved), cockpit_core::snoozed::pr_entry(&pr("gone", 9))];
+        let (kept, taken) = snooze(Some(data), &entries);
+        let kept = kept.unwrap();
+        let numbers = |name: &str| kept[name].as_array().unwrap().iter().map(|p| p["number"].as_u64().unwrap()).collect::<Vec<_>>();
+        assert_eq!((numbers("direct"), numbers("team"), numbers("mine")), (vec![3], vec![], vec![5]), "web#3 moved since it was snoozed: back in its list");
+        assert_eq!(taken.len(), 1, "once each, and a closed one is simply not there");
+        assert_eq!((taken[0][HIDDEN_AS].as_str(), &taken[0][IN]), (Some(SNOOZED), &json!(["direct", "team"])));
+        assert_eq!(snooze(None, &entries), (None, Vec::new()));
+        let back = rejoin(&kept, &taken);
+        assert_eq!(back["team"].as_array().unwrap().len(), 1, "rejoined where it came from");
+    }
+
+    #[test]
+    fn an_archived_or_ignored_pr_is_never_also_snoozed() {
+        let data = json!({"direct": [pr("api", 1), pr("api", 2)]});
+        let entries = [cockpit_core::snoozed::pr_entry(&pr("api", 1)), cockpit_core::snoozed::pr_entry(&pr("api", 2))];
+        let (kept, hidden) = split(Some(data), &["https://github.com/acme/api/pull/1".to_string()], &["https://github.com/acme/api/pull/2".to_string()]);
+        let (_, snoozed) = snooze(kept, &entries);
+        assert!(snoozed.is_empty());
+        assert_eq!(hidden.iter().map(|p| p[HIDDEN_AS].as_str().unwrap()).collect::<Vec<_>>(), [ARCHIVED, IGNORED]);
     }
 }

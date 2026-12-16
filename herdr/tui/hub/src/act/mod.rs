@@ -82,6 +82,7 @@ fn action(app: &str, name: &str) -> Option<Action> {
         ("inbox", "set_muted") => inbox::set_muted,
         ("inbox", "set_archived") => inbox::set_archived,
         ("inbox", "set_ignored") => hidden::set_ignored,
+        ("inbox", "set_snoozed") => hidden::set_snoozed,
         ("home", "pin_order") => pins::pin_order,
         ("inbox", "fix_ci") => inbox::fix_ci,
         ("inbox", "address_review") => inbox::address_review,

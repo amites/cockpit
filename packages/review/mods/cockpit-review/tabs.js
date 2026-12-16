@@ -9,6 +9,7 @@ export const TODO_TAB = "cockpit.todo.tab";
 /** The tab ids that are not a group's. */
 export const TAB_ALL = "all";
 export const TAB_GITHUB = "github";
+export const TAB_CLEANUP = "cleanup";
 export const TAB_ARCHIVED = "archived";
 export const TAB_TODO = "todo";
 
@@ -64,6 +65,15 @@ export function current(tabs, picked, fallback = null) {
   if (picked && ids.includes(picked)) return picked;
   if (fallback && ids.includes(fallback)) return fallback;
   return ids[0];
+}
+
+/**
+ * The tab to go to instead of the one picked, or null to stay: Clean up shows only while a worktree is to clean up, so
+ * once the view lists its tabs without it, All. A view that has not listed its tabs yet stays.
+ */
+export function fallback(tabs, picked) {
+  const ids = tabIds(tabs);
+  return picked === TAB_CLEANUP && ids.length && !ids.includes(TAB_CLEANUP) ? TAB_ALL : null;
 }
 
 /** What a key does to the tabs: { to: id } for a number, { step: 1 | -1 } for a brace, else null. */

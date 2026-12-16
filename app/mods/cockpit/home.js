@@ -20,6 +20,7 @@ import { failing } from "./fresh.js";
 import { take } from "./person.js";
 import { Started } from "./doctor.js";
 import { openUsage, spendTile } from "./usage.js";
+import { BoardCard, CardHead } from "./prcard.js";
 import {
   tokens, TEXT, RADIUS, alpha, Icon, Spinner, Button, Kbd, TextField, Toaster, Flashes, Hover, AlertDialog, HubDown, openMenu,
   Progress, Mono, dur, Chip, CountPill, StageHeading, Metric, Callout, ToneButton, Skeleton, StatTile, Card, Sparkline, AgentLogo, installPanel,
@@ -1173,26 +1174,17 @@ export default class Home {
     // A driven session a restart paused says so where its recap goes.
     const recap = a?.row?.paused ? "Paused · picks up when you write" : a?.recap && card.stage !== "needs" ? String(a.recap).split("\n").find((l) => l.trim()) : null;
     const replying = isAgentCard && this.replying === a.address;
-    let body = v_flex()
-      .flex_1()
-      .min_w(0)
-      .px(12)
-      .py(10)
-      .gap(7)
-      .child(
-        h_flex()
-          .w_full()
-          .gap(6)
-          .items_center()
-          .child(this.programIcon(a))
-          .when(Boolean(card.project), (e) => e.child(Chip(card.project, { color: k.t.ansi4 })))
-          .child(div().flex_1().min_w(0).truncate().font_family("JetBrains Mono").text_size(TEXT.xs).text_color(k.dim).child(a?.branch ?? pr?.branch ?? a?.space_name ?? ""))
-          .child(Mono(timer, { color: card.stage === "needs" ? tone : card.stage === "ready" ? k.success : k.mutedFg })),
-      )
-      .child(div().w_full().truncate().text_size(13.5).font_medium().text_color(k.foreground).child(title))
-      .when(card.stage === "needs" && isAgentCard, (e) =>
-        e.child(
-          v_flex()
+    const head = CardHead({
+      icon: this.programIcon(a),
+      chip: card.project,
+      chipColor: k.t.ansi4,
+      branch: a?.branch ?? pr?.branch ?? a?.space_name ?? "",
+      timer,
+      timerColor: card.stage === "needs" ? tone : card.stage === "ready" ? k.success : k.mutedFg,
+    });
+    const needs =
+      card.stage === "needs" && isAgentCard
+        ? v_flex()
             .w_full()
             .px(10)
             .py(8)
@@ -1217,41 +1209,34 @@ export default class Home {
                 }),
               ),
             )
-            .when(Boolean(a.question?.choices?.length) && !a.question?.terminal_only, (e) => e.child(this.choiceRow(a, card.key, 4))),
-        ),
-      )
-      .when(replying, (e) => e.child(h_flex().gap(6).child(TextField(this.reply)).child(Button(`${card.key}-send`, { icon: "send", size: "icon-sm", onClick: (_e, cx) => this.sendReply(cx) }))))
-      .when(Boolean(recap), (e) => e.child(div().w_full().truncate().text_size(TEXT.sm).text_color(k.mutedFg).child(recap ?? "")))
-      .when(facts.length > 0, (e) => e.child(h_flex().w_full().flex_wrap().gap(6).items_center().children(facts)))
-      .when(actions.length > 0, (e) => e.child(h_flex().w_full().flex_wrap().gap(6).items_center().children(actions)));
-
-    let el = div()
-      .id(`card-${card.key}`)
-      .w_full()
-      .flex_none()
-      .flex()
-      .flex_row()
-      .relative()
-      .rounded(RADIUS.lg)
-      .overflow_hidden()
-      .border_1()
-      .border_color(sel ? alpha(tone, 0.7) : k.border)
-      .bg(card.stage === "needs" ? alpha(tone, 0.04) : k.card)
-      .cursor_pointer()
-      .hover((s) => s.border_color(alpha(tone, 0.5)))
-      .on_click((e, cx) => {
+            .when(Boolean(a.question?.choices?.length) && !a.question?.terminal_only, (e) => e.child(this.choiceRow(a, card.key, 4)))
+        : null;
+    const middle = [
+      needs,
+      replying ? h_flex().gap(6).child(TextField(this.reply)).child(Button(`${card.key}-send`, { icon: "send", size: "icon-sm", onClick: (_e, cx) => this.sendReply(cx) })) : null,
+      recap ? div().w_full().truncate().text_size(TEXT.sm).text_color(k.mutedFg).child(recap) : null,
+    ];
+    const el = BoardCard(`card-${card.key}`, {
+      tone,
+      selected: sel,
+      tinted: card.stage === "needs",
+      head,
+      title,
+      middle,
+      facts,
+      actions,
+      flash,
+      onClick: (e, cx) => {
         this.sel = this.chosen = card.key;
         if (e.click_count > 1) this.run("go", card, cx);
         cx.notify();
-      })
-      .on_mouse_down("right", (_e, cx) => {
+      },
+      onRightClick: (_e, cx) => {
         this.sel = this.chosen = card.key;
         this.menu(card);
         cx.notify();
-      })
-      .child(div().w(3).flex_none().bg(tone))
-      .child(body);
-    if (flash) el = el.child(div().id(`card-${card.key}-flash`).absolute().inset_0().bg(alpha(flash.color ?? tone, 0.25)).opacity(flash.on ? 1 : 0).transition("opacity", { duration: 1400, easing: "ease-out" }));
+      },
+    });
     return this.hover.track(el, card.key);
   }
 }
