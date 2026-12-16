@@ -913,7 +913,7 @@ mod tests {
     fn a_configured_panel_is_added_to_both_layouts_and_written_to_cockpit_json() {
         let (from, home) = checkout();
         add_mod(home.path());
-        let lines = install_with(from.path(), home.path(), false, Path::new("sh"), &sessions()).unwrap();
+        let lines = install_with(from.path(), home.path(), false, &platform::shell(), &sessions()).unwrap();
         assert!(lines.iter().any(|l| l == "added the panel sessions (sessions) to the side panel"), "{lines:?}");
         for layout in ["cockpit.json", "cockpit-chat.json"] {
             assert_eq!(body_ids(home.path(), layout), ["show", "sessions"]);
@@ -934,7 +934,7 @@ mod tests {
         let (from, home) = checkout();
         add_mod(home.path());
         for link in [false, true, false] {
-            install_with(from.path(), home.path(), link, Path::new("sh"), &sessions()).unwrap();
+            install_with(from.path(), home.path(), link, &platform::shell(), &sessions()).unwrap();
             assert_eq!(body_ids(home.path(), "cockpit.json"), ["show", "sessions"]);
         }
         assert_eq!(
@@ -942,7 +942,7 @@ mod tests {
             0,
             "the checkout's layout is never written"
         );
-        install_with(from.path(), home.path(), true, Path::new("sh"), &json!({})).unwrap();
+        install_with(from.path(), home.path(), true, &platform::shell(), &json!({})).unwrap();
         assert_eq!(body_ids(home.path(), "cockpit.json"), ["show"]);
         assert_eq!(body_ids(home.path(), "cockpit-chat.json"), ["show"]);
         assert_eq!(files::load(&home.path().join("cockpit.json")).unwrap()["panels"], json!([]));
@@ -951,7 +951,7 @@ mod tests {
     #[test]
     fn a_panel_whose_mod_is_missing_is_skipped_and_said() {
         let (from, home) = checkout();
-        let lines = install_with(from.path(), home.path(), false, Path::new("sh"), &sessions()).unwrap();
+        let lines = install_with(from.path(), home.path(), false, &platform::shell(), &sessions()).unwrap();
         assert_eq!(body_ids(home.path(), "cockpit.json"), ["show"]);
         assert!(lines.iter().any(|l| l.starts_with("panel sessions is skipped: no mod sessions")), "{lines:?}");
         assert_eq!(files::load(&home.path().join("cockpit.json")).unwrap()["panels"], json!([]));
@@ -988,7 +988,7 @@ mod tests {
         let mods = home.path().join("mods/sessions");
         std::fs::create_dir_all(&mods).unwrap();
         std::fs::write(mods.join("mod.json"), "{}").unwrap();
-        let lines = install_with(from.path(), home.path(), false, Path::new("sh"), &sessions()).unwrap();
+        let lines = install_with(from.path(), home.path(), false, &platform::shell(), &sessions()).unwrap();
         assert!(lines.iter().any(|l| l.starts_with("panel sessions is skipped")), "no main.js: {lines:?}");
         assert_eq!(body_ids(home.path(), "cockpit.json"), ["show"]);
         std::fs::write(mods.join("main.js"), "x").unwrap();
@@ -1000,7 +1000,7 @@ mod tests {
         let (from, home) = checkout();
         let mods = home.path().join("mods/sessions");
         std::fs::create_dir_all(&mods).unwrap();
-        install_with(from.path(), home.path(), false, Path::new("sh"), &json!({})).unwrap();
+        install_with(from.path(), home.path(), false, &platform::shell(), &json!({})).unwrap();
         for f in ["mod.json", "main.js"] {
             std::fs::write(mods.join(f), "x").unwrap();
         }

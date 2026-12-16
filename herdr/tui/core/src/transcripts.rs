@@ -2672,7 +2672,7 @@ mod tests {
         let line = sent_line(&[gif, said("what is this?")], &[]);
         let [text] = &chat_of(&[line], cache.path())[..] else { panic!("one message") };
         let (first, rest) = text.split_once('\n').unwrap();
-        assert!(first.starts_with('/') && first.ends_with(".gif") && rest == "what is this?", "{text}");
+        assert!(Path::new(first).is_absolute() && first.ends_with(".gif") && rest == "what is this?", "{text}");
     }
 
     #[test]
