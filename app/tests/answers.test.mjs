@@ -65,7 +65,7 @@ async function fixture({ layout = "cockpit-chat", shown = null, answers = {}, do
     modules.set(name, module);
     return module;
   }
-  const entry = 'export * from "./fleet.js"; export * from "./front.js"; export { AgentsModel, openPlan, planTitle, planNumber } from "./agentsui.js"; export { default as Chat, digitAnswers, boxTakesFocus } from "./chat.js"; export { default as Home } from "./home.js"; export { keyed, unkey } from "./person.js";';
+  const entry = 'export * from "./fleet.js"; export * from "./front.js"; export { AgentsModel, openPlan, planTitle, planNumber } from "./agentsui.js"; export { default as Chat, digitAnswers, boxTakesFocus, viewFor } from "./chat.js"; export { default as Home } from "./home.js"; export { keyed, unkey } from "./person.js";';
   const module = new SourceTextModule(entry, { context });
   await module.link(load);
   await module.evaluate();
@@ -363,4 +363,24 @@ test("the box takes the keyboard as the window, a tab, a space or the screen com
   assert.equal(take({ ...at, active: false }, {}, true), false, "the window came in front with a field holding it");
   assert.equal(take(at, { front: false, tab: "t2" }), false, "another screen is in front");
   assert.equal(take(at, { active: false, tab: "t2" }), false, "the window is behind");
+});
+
+test("the work area shows the chat for a tab with an agent and the panes for one without", async () => {
+  const { mod } = await fixture({ shown: "chat" });
+  const at = { work: true, space: "s1", tab: "t1", agent: false, pinned: false };
+  const view = (before, now) => mod.viewFor({ before, now: { ...at, ...now } });
+  assert.equal(view(null, {}), null, "the first look changes nothing");
+  assert.equal(view(at, {}), null, "nothing moved");
+  assert.equal(view(at, { tab: "t2", agent: true }), "chat", "a tab with an agent");
+  assert.equal(view({ ...at, agent: true }, { tab: "t2" }), "tab", "a tab with none");
+  assert.equal(view(at, { space: "s2", agent: true }), "chat", "another space");
+  assert.equal(view(at, { agent: true }), "chat", "an agent started here");
+  assert.equal(view({ ...at, agent: true }, {}), "tab", "the last agent exited");
+  assert.equal(view({ ...at, agent: true }, { agent: true }), null, "a split with an agent in one pane stays as the person left it");
+  assert.equal(view({ ...at, agent: true }, { tab: "t2", agent: true }), "chat", "a split tab counts as having an agent");
+  assert.equal(view({ ...at, work: false }, { tab: "t2", agent: true }), null, "arriving from Home or Needs you");
+  assert.equal(view(at, { work: false, tab: "t2" }), null, "another screen is in front");
+  assert.equal(view(at, { agent: false, pinned: true, tab: "t2" }), null, "a pinned driven session stays in the chat");
+  assert.equal(view({ ...at, agent: true }, { pinned: true }), null, "a pinned subject stays when its agent exits");
+  assert.equal(view(at, { pinned: true, agent: true }), "chat", "a pin never keeps the panes away from an agent");
 });

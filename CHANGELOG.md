@@ -8,6 +8,7 @@ must be here first.
 ## Unreleased
 
 - Fix: a `/` command sent from Cockpit Chat to a terminal agent runs once: ⏎ before its completion menu came back typed it again after the copy already in the terminal's box (`/clear/clear`)
+- New: Cockpit Chat shows the tab's panes when no agent runs in the tab you move to (a shell, a new tab), and the conversation when one does, whichever way you got there; an agent starting or exiting in the tab in front switches too, and a screen you chose stays until you move to another tab or an agent starts or exits
 - New: Cockpit Chat links PR and MR references in an agent's answer (`#7`, `!34`, `acme/api#7`, `group/sub/project!5`) to their GitHub or GitLab pages, read against the agent's PR, the repository it changed last or its folder's remote
 - New: project groups (`groups`): a folder's merge requests and tasks from its own scripts or servers, each group in
   spaces of its own (`{name, app: "inbox" | "todo", group}`), never mixed with GitHub's inbox or `todo.md`; a group's

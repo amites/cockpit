@@ -9,15 +9,15 @@ import * as base from "gpui-base";
 
 // A Herdr older than 0.1.15 has no ScrollHandle: the conversation still draws, it just does not follow its own end.
 const ScrollHandle = base.ScrollHandle ?? null;
-import { focused, run, exec, notify, shared, setShared, appHome, home, window as win } from "herdr";
+import { focused, agents, run, exec, notify, shared, setShared, appHome, home, window as win } from "herdr";
 import * as herdr from "herdr";
 import * as hub from "./hub.js";
 import { take, testKeys } from "./person.js";
 import { openUrl } from "./hub.js";
 import { openPanel } from "./status.js";
 import { AgentsModel, QuestionCard, DialogCard, UndoRow, oneTimeKey, pendView } from "./agentsui.js";
-import { inFront, windowHidden } from "./front.js";
-import { CHAT_SUBJECT, CHAT_PIN, CHAT_ASK, pinChat, frontAgent, layoutName } from "./screens.js";
+import { inFront, windowHidden, shownScreen } from "./front.js";
+import { CHAT_SUBJECT, CHAT_PIN, CHAT_ASK, pinChat, frontAgent, layoutName, show } from "./screens.js";
 import { childTerminals } from "./fleet.js";
 import { followInReview } from "./review.js";
 import { showWhere, markdownBox } from "./projects.js";
@@ -333,6 +333,27 @@ export function boxTakesFocus({ before, now, elsewhere = false } = {}) {
   return !before.active && !elsewhere;
 }
 
+/** The two screens of the reading layout's work area: the conversation and the tab's panes. */
+const CHAT_VIEW = "chat";
+const TAB_VIEW = "tab";
+
+/**
+ * Which of the work area's screens a change of tab or of agents calls for: "chat" or "tab", or null to leave the one
+ * shown. `before` and `now` are {work, space, tab, agent, pinned}: `work` is the chat or the tab screen being in front in
+ * the reading layout, `agent` whether any agent runs in the tab in front (a split with one agent counts), `pinned` whether
+ * the chat is held on a subject (a session cockpit drives, the Start work box). Only a move to another tab or space, or an
+ * agent starting or exiting, decides; a screen the person chose stays until one of those. The first look, and any screen
+ * but the work area, decide nothing.
+ */
+export function viewFor({ before, now } = {}) {
+  if (!before?.work || !now?.work) return null;
+  const moved = before.space !== now.space || before.tab !== now.tab;
+  if (!moved && before.agent === now.agent) return null;
+  if (now.agent) return CHAT_VIEW;
+  // A pinned subject has no terminal to show: the chat stays on it.
+  return now.pinned ? null : TAB_VIEW;
+}
+
 /** How high an image an answer names is drawn under it. */
 const PICTURE_H = 220;
 
@@ -492,8 +513,12 @@ export default class Chat {
         else panelFollows(this.target);
         this.inFrontNow(cx);
         this.asked(cx);
-        this.keepBox();
-        this.focusBox();
+        // A turn that put the tab's panes up gives them the keyboard: the box looks again from the next turn, as at first.
+        if (this.followTab() === TAB_VIEW) this.lastFront = null;
+        else {
+          this.keepBox();
+          this.focusBox();
+        }
         // The setting or the theme changed: the box is made again with its text and cursor.
         if (this.input.sync?.(markdownBox())) cx.notify();
         // With no agent to read, the box is Start work: what it holds is planned on this clock.
@@ -502,6 +527,31 @@ export default class Chat {
       }
     });
     this.watch(this.wanted(), cx);
+  }
+
+  /**
+   * The work area shows what the tab in front holds (`viewFor`): the conversation when an agent runs there, else the tab's
+   * panes, which then have the keyboard. Looked at each turn, so the Herdr keys, a click on a space and an agent exiting
+   * all land here; `showTab` already puts the right screen up, and `viewFor` then has nothing to change. Answers the
+   * screen it put up, else null.
+   */
+  followTab() {
+    const f = focused();
+    const view = shownScreen();
+    const now = {
+      work: layoutName() === READING_LAYOUT && (view === CHAT_VIEW || view === TAB_VIEW),
+      space: f?.space ?? null,
+      tab: f?.tab ?? null,
+      agent: Boolean(f?.tab) && agents().some((a) => a.tab === f.tab),
+      pinned: Boolean(shared(CHAT_PIN)) || this.target === BLANK || Boolean(this.driven?.(this.target)),
+    };
+    const before = this.lastTab;
+    this.lastTab = now;
+    const want = viewFor({ before, now });
+    if (!want || want === view) return null;
+    show(want);
+    if (want === TAB_VIEW && f) run("pane.focus", f.pane ? { pane: f.pane } : { terminal: f.terminal });
+    return want;
   }
 
   /** The box takes the keyboard back from the browser the side panel shows beside the agent: the chat keeps it. */
