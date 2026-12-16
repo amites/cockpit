@@ -467,8 +467,7 @@ export default class Chat {
 
   /**
    * The box takes the keyboard as the window, the tab, the space or the screen comes in front (`boxTakesFocus`), with its
-   * draft kept and the caret at the end. A browser that took the keyboard, an open dialog, or the permission card holding
-   * it keep it.
+   * draft kept and the caret at the end. A browser that took the keyboard, or the permission card holding it, keeps it.
    */
   focusBox() {
     const f = focused();
@@ -477,7 +476,7 @@ export default class Chat {
     const before = this.lastFront;
     this.lastFront = now;
     if (!boxTakesFocus({ before, now, elsewhere: this.keyboardElsewhere || this.cardFocus.is_focused() || this.cancelFocus.is_focused() })) return;
-    if (focusHeld() || globalThis.window?.has_active_dialog?.()) return;
+    if (focusHeld()) return;
     if (this.boxFocused) return;
     this.input.focus();
     const end = this.input.value().length;
