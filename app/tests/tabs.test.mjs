@@ -68,3 +68,13 @@ test("a group's tab entry makes the selection its to-do screen follows", () => {
   assert.equal(t.tabEntry(TABS, "archived").label, "Archived");
   assert.equal(t.tabEntry(TABS, "x"), null);
 });
+
+test("Clean up falls back to All once the view lists its tabs without it", () => {
+  const withCleanup = [...TABS.slice(0, 4), { id: t.TAB_CLEANUP, label: "Clean up", kind: "cleanup", count: 2 }, TABS[4]];
+  assert.equal(t.fallback(TABS, t.TAB_CLEANUP), t.TAB_ALL);
+  assert.equal(t.fallback(withCleanup, t.TAB_CLEANUP), null, "listed: it stays");
+  assert.equal(t.fallback([], t.TAB_CLEANUP), null, "tabs not listed yet: it stays");
+  assert.equal(t.fallback(TABS, "group:one"), null, "only Clean up comes and goes");
+  assert.deepEqual(t.pickedBy(withCleanup, "group:two", "}"), t.TAB_CLEANUP, "braces step through it");
+  assert.equal(t.pickedBy(withCleanup, "all", "5"), t.TAB_CLEANUP, "number keys count it");
+});

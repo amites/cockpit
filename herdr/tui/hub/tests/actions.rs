@@ -123,6 +123,16 @@ fn cases() -> Vec<Case> {
         ),
         case("restore an ignored pr", "inbox", "set_ignored", r#"["https://github.com/acme/web/pull/77", false]"#),
         case("ignore refuses what names nothing", "inbox", "set_ignored", r#"[{"title": "no key"}, true]"#),
+        case(
+            "snooze a pr",
+            "inbox",
+            "set_snoozed",
+            r#"[{"key": "https://github.com/acme/api/pull/2198", "source": "github", "sourceLabel": "GitHub", "title": "Count exports", "ref": "api#2198", "url": "https://github.com/acme/api/pull/2198", "fingerprint": {"ci": "SUCCESS", "review": "APPROVED", "isDraft": false, "headOid": "abc", "updatedAt": "2026-10-28T09:30:00Z"}}, true]"#,
+        ),
+        case("snooze a whole pr fingerprints it now", "inbox", "set_snoozed", format!("[{PR4}, true]")),
+        case("wake a snoozed pr", "inbox", "set_snoozed", r#"["https://github.com/acme/web/pull/91", false]"#),
+        case("snooze refuses what names nothing", "inbox", "set_snoozed", r#"[{"title": "no key"}, true]"#),
+        case("snooze refuses a pr it knows nothing of", "inbox", "set_snoozed", r#"["https://github.com/acme/api/pull/2198", true]"#),
         case("unmute", "inbox", "set_muted", r#"["web", false]"#),
         case("review in the actions space", "inbox", "review", format!("[{PR4}]")),
         case("review already running", "inbox", "review", r#"[{"repo": "web", "number": 9, "url": "https://github.com/acme/web/pull/9"}]"#).herdr(AGENT),
@@ -454,6 +464,20 @@ fn ignoring_never_overwrites_a_file_that_is_no_list() {
     let reply = hub.request(&json!({"op": "act", "app": "todo", "action": "set_ignored", "args": ["todo:call the bank", true], "armed": null}));
     assert!(reply["error"].as_str().is_some_and(|e| e.contains("is not a list of ignored entries")), "{reply}");
     assert_eq!(std::fs::read_to_string(&kept).unwrap(), "[\"https://x/pull/1\",", "the broken file is left as it was");
+}
+
+#[test]
+fn snoozing_never_overwrites_a_file_that_is_no_list() {
+    let sandbox = Sandbox::new(&json!({}), &json!({}));
+    let kept = sandbox.home().join(".config/cockpit/snoozed.json");
+    let hub = Hub::start(&sandbox, &[]);
+    let snooze = json!({"op": "act", "app": "inbox", "action": "set_snoozed", "args": [{"url": "https://github.com/acme/api/pull/4", "ci": "SUCCESS"}, true], "armed": null});
+    for broken in [r#"{"by hand": true}"#, "[{\"key\": \"https://x/pull/1\"},"] {
+        std::fs::write(&kept, broken).unwrap();
+        let reply = hub.request(&snooze);
+        assert!(reply["error"].as_str().is_some_and(|e| e.contains("is not a list of snoozed entries")), "{reply}");
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), broken, "the file is left as it was");
+    }
 }
 
 #[test]

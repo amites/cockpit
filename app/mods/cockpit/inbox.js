@@ -2,7 +2,8 @@
 // plus the pointer's: a tree of sections with PR, review and ticket rows, details beside it (GitHub's merge readiness,
 // the merge menu, review threads, failing tests, the Linear card with its states), hover cards fetched on demand,
 // multi-select with shared actions, a right-click menu, a command list on ctrl+p, Start work on a row (start.js), and
-// the outcomes of the requests the rows filed.
+// the outcomes of the requests the rows filed. A tab's snoozed PRs wait folded at its bottom; the tab can be drawn as a
+// board of its sections, like Home's (board.js).
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState } from "gpui-base";
@@ -12,18 +13,20 @@ import { take, holds, MOVE_FIRST } from "./person.js";
 import { sharing } from "./feed.js";
 import { openStart as openStartDialog } from "./start.js";
 import { sourceOf } from "./startform.js";
-import { INBOX_TAB, TAB_GITHUB, current as currentTab, pickedBy, strip } from "./tabs.js";
+import { INBOX_TAB, TAB_GITHUB, current as currentTab, fallback as tabFallback, pickedBy, strip } from "./tabs.js";
+import { INBOX_LAYOUT, LAYOUT_KEY, SNOOZED, BOARD_WORDS, layoutOf, toggled, boardFor, columnsOf, boardStep, boardDir } from "./board.js";
+import { BoardCard, CardHead } from "./prcard.js";
 import {
   tokens, TEXT, RADIUS, Icon, Spinner, Badge, Button, PageHeader, SearchField, TextField, KeyHints, Empty,
   Skeleton, Command, Toaster, Flashes, Scroller, Hover, HoverCard, openMenu, alpha, Chip, Mono, ToneButton, Pills,
-  SegBar, Tabs, Avatar, personColor, Separator, CountPill, Overline, HubDown, sourceKey, HubDownBody, ChoiceKey,
+  SegBar, Tabs, Avatar, personColor, Separator, CountPill, Overline, HubDown, sourceKey, HubDownBody, ChoiceKey, StageHeading,
 } from "./ui.js";
 
 // The agents view, followed once per window whichever copies ask (feed.js).
 const following = sharing(hub.subscribe);
 
 /** The inbox by kind of thing rather than the TUI's tree: alerts, reviews, your PRs, tickets, what is left, then the
- * archived PRs still open. */
+ * archived PRs still open, and the snoozed ones last. */
 function bySort(model) {
   if (!model?.sections) return model;
   const flat = [];
@@ -49,17 +52,19 @@ function bySort(model) {
   if (archived) out.push(archived);
   const ignored = keep("ignored");
   if (ignored) out.push(ignored);
+  const snoozed = keep(SNOOZED);
+  if (snoozed) out.push(snoozed);
   return { ...model, sections: out };
 }
 
 const H = { heading: 52, pr: 34, ticket: 34, group: 30, line: 26, text: 32 };
-const KIND_NAME = { pr: ["PR", "PRs"], review: ["review request", "review requests"], ticket: ["ticket", "tickets"], alert: ["alert", "alerts"], brief: ["brief line", "brief lines"], muted: ["muted repo", "muted repos"], worktree: ["worktree", "worktrees"], archived: ["archived PR", "archived PRs"], ignored: ["ignored PR", "ignored PRs"] };
+const KIND_NAME = { pr: ["PR", "PRs"], review: ["review request", "review requests"], ticket: ["ticket", "tickets"], alert: ["alert", "alerts"], brief: ["brief line", "brief lines"], muted: ["muted repo", "muted repos"], worktree: ["worktree", "worktrees"], archived: ["archived PR", "archived PRs"], ignored: ["ignored PR", "ignored PRs"], snoozed: ["snoozed PR", "snoozed PRs"] };
 const FRESH_MS = 120_000;
 /** The irreversible removal's label: the one action a kept worktree stays out of. */
 const REMOVE = "remove worktree";
 
-/** A row that is a pull request: one of mine, a review request, or one archived or ignored. */
-const isPrLike = (row) => row.kind === "pr" || row.kind === "review" || row.kind === "archived" || row.kind === "ignored";
+/** A row that is a pull request: one of mine, a review request, or one archived, ignored or snoozed. */
+const isPrLike = (row) => ["pr", "review", "archived", "ignored", "snoozed"].includes(row.kind);
 const words = (q) => q.toLowerCase().split(/\s+/).filter(Boolean);
 const spansText = (spans) => (spans ?? []).map((s) => s.text ?? "").join(" ");
 
@@ -240,8 +245,58 @@ export default class Inbox {
     }
     if (!this.looked && model.state === "ok") this.looked = new Map(this.all(model).map((r) => [r.key, signature(r)]));
     for (const key of [...this.picked]) if (!this.all(model).some((r) => r.key === key)) this.picked.delete(key);
-    if (!this.sel || !this.visible().some((v) => v.row.path === this.sel)) this.sel = this.visible()[0]?.row.path ?? null;
+    if (!this.sel || !this.selectable().some((r) => r.path === this.sel)) this.sel = this.selectable()[0]?.path ?? null;
     this.settle(cx);
+    // Clean up shows only while a worktree is to clean up: once it is gone, All.
+    const away = this.source ? null : tabFallback(model.tabs, this.tab);
+    if (away) this.setTab(away, cx);
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
+  // The board
+
+  /** How the inbox is laid out, as the person last picked: a list or a board. */
+  layout() {
+    return layoutOf(shared(INBOX_LAYOUT));
+  }
+
+  /** Switches between the list and the board for every screen. */
+  toggleLayout(cx) {
+    setShared(INBOX_LAYOUT, toggled(this.layout()));
+    if (!this.selectable().some((r) => r.path === this.sel)) this.sel = this.selectable()[0]?.path ?? null;
+    cx.notify();
+  }
+
+  /** Whether the tab in front is drawn as a board: picked so, readable, and no filter typed (a filter lists). */
+  boardOn() {
+    return boardFor(this.layout(), this.activeTab()) && this.model?.state === "ok" && !this.filter.trim();
+  }
+
+  /** The board's columns (board.js), from the sections of the tab in front. */
+  columns() {
+    return columnsOf(this.model?.sections);
+  }
+
+  /** The rows under the board: the snoozed section, folded or not. */
+  below() {
+    return this.visible().filter((v) => v.row.path === `/${SNOOZED}` || v.row.path.startsWith(`/${SNOOZED}/`));
+  }
+
+  /** The rows the selection can rest on: the board's cards and the rows under it, or the list's rows. */
+  selectable() {
+    if (!this.boardOn()) return this.visible().map((v) => v.row);
+    return [...this.columns().flatMap((c) => c.cards), ...this.below().map((v) => v.row)];
+  }
+
+  /** An arrow key on the board: within a column, across the columns, down to the rows under it. */
+  boardMove(dir) {
+    const columns = this.columns().map((c) => c.cards.map((r) => r.path));
+    // The column the selection last left, for up from the rows below to bring it back there.
+    const at = columns.findIndex((c) => c.includes(this.sel));
+    if (at >= 0) this.boardCol = at;
+    const to = boardStep(columns, this.below().map((v) => v.row.path), this.sel, dir, this.boardCol ?? null);
+    const row = to && this.selectable().find((r) => r.path === to);
+    if (row) this.select(row);
   }
 
   /** Every row of the tree, depth first. */
@@ -288,7 +343,7 @@ export default class Inbox {
   }
 
   current() {
-    return this.visible().find((v) => v.row.path === this.sel)?.row ?? null;
+    return this.selectable().find((r) => r.path === this.sel) ?? null;
   }
 
   rowByKey(key) {
@@ -296,9 +351,9 @@ export default class Inbox {
   }
 
   selectAt(i) {
-    const vis = this.visible();
-    const at = Math.max(0, Math.min(i, vis.length - 1));
-    if (vis[at]) this.select(vis[at].row);
+    const rows = this.selectable();
+    const at = Math.max(0, Math.min(i, rows.length - 1));
+    if (rows[at]) this.select(rows[at]);
   }
 
   select(row) {
@@ -308,7 +363,7 @@ export default class Inbox {
   }
 
   selIndex() {
-    return Math.max(0, this.visible().findIndex((v) => v.row.path === this.sel));
+    return Math.max(0, this.selectable().findIndex((r) => r.path === this.sel));
   }
 
   selectFirstMatch() {
@@ -703,6 +758,7 @@ export default class Inbox {
       { id: "p-group", label: `Group work by ${this.group === "feature" ? "status" : "feature"}`, shortcut: "w", icon: "layers", run: (cx) => this.regroup(cx) },
       { id: "p-filter", label: "Filter rows", shortcut: "/", icon: "search", run: (cx) => this.startFilter(cx) },
       { id: "p-file", label: "File an issue", shortcut: "I", icon: "file-plus", run: (cx) => this.openFile(cx) },
+      { id: "p-layout", label: this.layout() === "board" ? BOARD_WORDS.toList : BOARD_WORDS.toBoard, shortcut: LAYOUT_KEY, icon: this.layout() === "board" ? "list" : "columns", run: (cx) => this.toggleLayout(cx) },
     ];
     const acts = [];
     const gos = [];
@@ -780,6 +836,13 @@ export default class Inbox {
     if (tab) return this.setTab(tab, cx), true;
     const row = this.current();
     const picking = this.picked.size > 0;
+    // On the board the arrows (and j k) move between cards and across columns.
+    const dir = this.boardOn() ? boardDir(k) : null;
+    if (dir) {
+      this.boardMove(dir);
+      cx.notify();
+      return true;
+    }
     switch (k) {
       case "ctrl-p":
       case "cmd-shift-p":
@@ -813,7 +876,7 @@ export default class Inbox {
       case "[":
       case "]": {
         const vis = this.visible();
-        const at = this.selIndex();
+        const at = Math.max(0, vis.findIndex((v) => v.row.path === this.sel));
         const tops = vis.map((v, i) => [v, i]).filter(([v]) => v.depth === 0).map(([, i]) => i);
         const to = k === "]" ? tops.find((i) => i > at) : [...tops].reverse().find((i) => i < at);
         if (to !== undefined) this.selectAt(to);
@@ -862,6 +925,7 @@ export default class Inbox {
             }
           }
           if (letter === "w") this.regroup(cx);
+          else if (letter === LAYOUT_KEY) this.toggleLayout(cx);
           else if (letter === "R") this.refresh(cx);
           else if (letter === "I") this.openFile(cx);
           else return false;
@@ -1461,6 +1525,7 @@ export default class Inbox {
       const refresh = Button("empty-refresh", { label: "Refresh", icon: "refresh-cw", kbd: "R", onClick: (_e, cx) => this.refresh(cx) });
       return Empty({ icon: other ? "circle-help" : "inbox", title, description, action: other ? undefined : refresh });
     }
+    if (this.boardOn()) return this.board(k, cx);
     const vis = this.visible();
     if (this.filter.trim() && !vis.length) return Empty({ icon: "search", title: "No row matches", description: `Nothing has every word of “${this.filter}”.` });
     const at = vis.findIndex((v) => v.row.path === this.sel);
@@ -1469,6 +1534,115 @@ export default class Inbox {
     this.firstHeading = vis.find((v) => v.depth === 0);
     const rows = vis.map((v) => ({ height: this.height(v), get el() { return self.rowEl(v, k, cx); } }));
     return this.scroller.view("inbox-rows", rows, at);
+  }
+
+  /** The board: a column per section, its rows as cards, side by side and wrapping, stacked in a narrow panel; the
+   * snoozed section under it as rows. */
+  board(k, cx) {
+    const narrow = (this.width ?? 1200) < 980;
+    const cols = this.columns();
+    const column = (c) =>
+      v_flex()
+        .id(`col-${c.key}`)
+        .when(!narrow, (e) => e.flex_1().min_w(280))
+        .when(narrow, (e) => e.w_full())
+        .gap(10)
+        .child(StageHeading(`head-${c.key}`, c.title, { color: k[c.tone] ?? k.mutedFg, count: c.cards.length }))
+        .children(c.cards.map((row) => this.cardEl(row, k[c.tone] ?? k.mutedFg, k, cx)))
+        .when(!c.cards.length, (e) => e.child(h_flex().h(48).px(14).items_center().justify_center().rounded(RADIUS.lg).border_1().border_color(alpha(k.border, 0.8)).text_size(TEXT.sm).text_color(k.dim).child(BOARD_WORDS.empty)));
+    this.firstHeading = null;
+    const below = this.below();
+    return v_flex()
+      .id("inbox-board")
+      .size_full()
+      .px(8)
+      .py(12)
+      .gap(18)
+      .overflow_y_scrollbar()
+      .child((narrow ? v_flex() : h_flex().items_start().flex_wrap()).w_full().gap(16).children(cols.map(column)))
+      .when(below.length > 0, (e) => e.child(v_flex().w_full().children(below.map((v) => this.rowEl(v, k, cx)))));
+  }
+
+  /** A row as a board card, Home's look: the PR's or the row's facts, and its first actions once hovered or selected. */
+  cardEl(row, columnTone, k, cx) {
+    const id = `board-${row.path}`;
+    const it = row.item ?? {};
+    const c = row.cells;
+    const selected = row.path === this.sel;
+    const failing = it.ci === "FAILURE" || it.ci === "ERROR";
+    const ready = row.kind === "pr" ? (this.model?.prs ?? []).find((p) => p.url === row.key)?.ready : null;
+    const tone = failing ? k.destructive : ready?.state === "ready" ? k.success : columnTone;
+    // A row of text (an alert, a brief line) leads with its own icon and tone; it has no head line of PR facts.
+    const textIcon = c ? null : (row.text ?? []).find((t) => t.icon);
+    const lead = c?.lead?.[0] ?? textIcon;
+    const iconName = lead?.icon ?? row.icon ?? (isPrLike(row) ? "git-pull-request" : "circle");
+    const iconColor = this.tone(lead?.tone, k) ?? (row.kind === "alert" ? columnTone : k.mutedFg);
+    const icon = Icon(iconName, { size: 14, color: iconColor });
+    const facts = [];
+    if (isPrLike(row) && it.number) facts.push(Chip(`#${it.number}`, { id: `${id}-pr`, mono: true, icon: "git-pull-request", tooltip: it.url ? `Open ${it.url}` : undefined, onClick: it.url ? (_e, cx) => (cx.stop_propagation(), cx.spawn(async (cx) => this.call(cx, { fn: "open_url", args: [it.url] }, { quiet: true }))) : undefined }));
+    else if (row.kind === "ticket" && c?.ref) facts.push(Chip(c.ref.split(/\s+/)[0], { mono: true, icon: "ticket" }));
+    if (isPrLike(row)) {
+      if (it.ci === "SUCCESS") facts.push(Chip("checks", { color: k.success, icon: "check" }));
+      else if (failing) facts.push(Chip(it.failedChecks?.length ? it.failedChecks.slice(0, 2).join(", ") : "checks", { color: k.destructive, icon: "x" }));
+      else if (it.ci === "PENDING") facts.push(Chip("checks running", { color: k.warning, icon: "loader" }));
+      if (it.review === "APPROVED") facts.push(Chip("approved", { color: k.success }));
+      else if (it.review === "CHANGES_REQUESTED") facts.push(Chip("changes asked", { color: k.destructive }));
+      const readyChip = row.kind === "pr" ? this.readyChip(row, k) : null;
+      if (readyChip) facts.push(readyChip);
+      const who = it.authorName || it.author;
+      if (row.kind === "review" && who) facts.push(div().flex_none().max_w(160).truncate().text_size(TEXT.sm).text_color(personColor(who)).child(who));
+    }
+    const prog = this.progress(row, k);
+    if (prog) facts.push(prog);
+    const showing = selected || this.hover.is(id);
+    const actions = showing
+      ? row.acts.slice(0, 3).map((a, i) =>
+          Button(`${id}-act-${i}`, {
+            label: a.label[0].toUpperCase() + a.label.slice(1),
+            icon: ICON[a.label] ?? ICON[a.call?.fn],
+            kbd: a.key,
+            size: "sm",
+            variant: a.main ? "outline" : "ghost",
+            onClick: (_e, cx) => {
+              cx.stop_propagation();
+              this.select(row);
+              this.run(cx, row, a);
+            },
+          }),
+        )
+      : [];
+    const text = c?.title ?? row.title ?? (spansText(row.text) || row.name);
+    const branch = isPrLike(row) ? it.branch ?? it.repo ?? "" : c?.notes ?? "";
+    const plain = !c;
+    const title = plain
+      ? h_flex().w_full().min_w(0).gap(8).items_center().child(icon).child(div().flex_1().min_w(0).truncate().text_size(13.5).font_medium().text_color(k.foreground).child(text))
+      : text;
+    // The rest of what the row says, under its title.
+    const more = plain ? (row.info ?? []).slice(1, 2).map((line) => div().w_full().truncate().text_size(TEXT.sm).text_color(k.mutedFg).child(spansText(line))) : [];
+    const el = BoardCard(id, {
+      tone: row.kind === "alert" ? columnTone : tone,
+      selected,
+      tinted: failing || row.kind === "alert",
+      head: plain ? null : CardHead({ icon, chip: it.sourceLabel, branch, timer: c?.age ?? "", timerColor: k.mutedFg }),
+      title,
+      middle: more,
+      facts,
+      actions,
+      flash: this.flashes.of(row.key),
+      onClick: (e, cx) => {
+        this.select(row);
+        this.pointed = false;
+        this.handle.focus();
+        if (e.click_count > 1) this.primary(cx, row);
+        cx.notify();
+      },
+      onRightClick: (_e, cx) => {
+        this.select(row);
+        this.menu(row);
+        cx.notify();
+      },
+    });
+    return this.hover.track(el, id);
   }
 
   render(cx) {
@@ -1512,6 +1686,7 @@ export default class Inbox {
           view: this,
           narrow,
           actions: [
+            Button("layout", { icon: this.layout() === "board" ? "list" : "columns", variant: "ghost", size: "icon", tooltip: `${this.layout() === "board" ? BOARD_WORDS.toList : BOARD_WORDS.toBoard}  ${LAYOUT_KEY}`, onClick: (_e, cx) => this.toggleLayout(cx) }),
             Button("details", { icon: "panel-right", variant: this.showDetails ? "secondary" : "ghost", size: "icon", tooltip: "Details beside the list  tab", onClick: (_e, cx) => ((this.showDetails = !this.showDetails), cx.notify()) }),
             Button("file-issue", { label: "File issue", icon: "file-plus", variant: "ghost", size: "sm", kbd: "I", onClick: (_e, cx) => this.openFile(cx) }),
             Button("commands", { icon: "command", variant: "ghost", size: "icon", tooltip: "Commands  ctrl+p", onClick: (_e, cx) => this.openPalette(cx) }),
@@ -1546,7 +1721,7 @@ export default class Inbox {
             return panel ? e.child(panel) : e;
           }),
       )
-      .child(KeyHints([["j k", "move"], ["⏎", "main"], ["space", "fold"], ["tab", "details"], ["/", "filter"], ["ctrl p", "commands"]]));
+      .child(KeyHints([[this.boardOn() ? "← ↑ ↓ →" : "j k", "move"], ["⏎", "main"], ["space", "fold"], ["tab", "details"], ["/", "filter"], [LAYOUT_KEY, this.layout() === "board" ? BOARD_WORDS.list.toLowerCase() : BOARD_WORDS.board.toLowerCase()], ["ctrl p", "commands"]]));
     let out = root;
     const toasts = this.toasts.render();
     if (toasts) out = out.child(toasts);

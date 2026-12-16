@@ -43,6 +43,7 @@ pub mod routines;
 pub mod run;
 pub mod seen;
 pub mod sites;
+pub mod snoozed;
 pub mod sources;
 pub mod started;
 pub mod switches;

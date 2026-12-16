@@ -1,0 +1,43 @@
+{
+  "calls": [],
+  "error": null,
+  "files": {
+    "home/.config/cockpit/snoozed.json": [
+      {
+        "at": 0,
+        "fingerprint": {
+          "ci": "SUCCESS",
+          "headOid": "abc",
+          "isDraft": false,
+          "review": "APPROVED",
+          "updatedAt": "2026-10-28T09:30:00Z"
+        },
+        "key": "https://github.com/acme/api/pull/2198",
+        "ref": "api#2198",
+        "source": "github",
+        "sourceLabel": "GitHub",
+        "title": "Count exports",
+        "url": "https://github.com/acme/api/pull/2198"
+      },
+      {
+        "at": 0,
+        "fingerprint": {
+          "ci": "PENDING",
+          "headOid": "c0ffee",
+          "isDraft": false,
+          "review": "REVIEW_REQUIRED",
+          "updatedAt": "2026-10-28T09:00:00Z"
+        },
+        "key": "https://github.com/acme/web/pull/91",
+        "ref": "web#91",
+        "source": "github",
+        "sourceLabel": "GitHub",
+        "title": "Tidy the footer",
+        "url": "https://github.com/acme/web/pull/91"
+      }
+    ]
+  },
+  "note": "snoozed: back in the list once it changes",
+  "pending": {},
+  "refreshing": []
+}
