@@ -22,29 +22,42 @@ fn results_dir() -> PathBuf {
     files::cache().join("requests").join("results")
 }
 
-/// The folders the view reads: the config's (muted.json, archived.json, ignored.json, the groups), Claude's costs, and
+/// The folders the view reads: the config's (muted.json, archived.json, ignored.json, snoozed.json, the groups), Claude's costs, and
 /// the requests' outcomes.
 pub fn dirs() -> Vec<PathBuf> {
     vec![files::config_dir(), files::cache().join("costs"), results_dir()]
 }
 
-/// The tabs: every source's requests, GitHub's, a code group's (`group:<id>`), and the archived and ignored PRs.
+/// The tabs: every source's requests, GitHub's, a code group's (`group:<id>`), the worktrees to clean up, and the
+/// archived and ignored PRs.
 pub const TAB_ALL: &str = "all";
 pub const TAB_GITHUB: &str = "github";
+pub const TAB_CLEANUP: &str = "cleanup";
 pub const TAB_ARCHIVED: &str = "archived";
 /// How the tabs read.
 const LABEL_ALL: &str = "All";
+const LABEL_CLEANUP: &str = "Clean up";
 const LABEL_ARCHIVED: &str = "Archived";
 /// The tabs' kinds.
 const KIND_ALL: &str = "all";
 const KIND_GITHUB: &str = "github";
 const KIND_GROUP: &str = "group";
+const KIND_CLEANUP: &str = "cleanup";
 const KIND_ARCHIVED: &str = "archived";
 
-/// The view for `{group: "feature" | "status", tab?: "all" | "github" | "group:<id>" | "archived", source?: <project
-/// group id>}`, from the hub's documents (the cache files before the hub has them). With a `tab`, that tab's requests
-/// (it wins over `source`); with a `source` alone, that project group's requests; with neither, GitHub's. Every build
-/// lists the tabs with their counts.
+/// What leaves a tab's lists and its count: the archived PRs' URLs, the ignored ones', and the snoozed entries.
+#[derive(Clone, Debug, Default)]
+pub struct Hidden {
+    pub archived: Vec<String>,
+    pub ignored: Vec<String>,
+    pub snoozed: Vec<Value>,
+}
+
+/// The view for `{group: "feature" | "status", tab?: "all" | "github" | "group:<id>" | "cleanup" | "archived", source?:
+/// <project group id>}`, from the hub's documents (the cache files before the hub has them). With a `tab`, that tab's
+/// requests (it wins over `source`); with a `source` alone, that project group's requests; with neither, GitHub's. Every
+/// build first ends the snoozes whose PR moved, and lists the tabs with their counts. The worktrees are scanned against
+/// every source's merges, whichever tab asks.
 pub fn view(args: &Value, doc: &dyn Fn(&str) -> Value) -> Value {
     let pick = |name: &str| {
         let value = doc(name);
@@ -52,13 +65,18 @@ pub fn view(args: &Value, doc: &dyn Fn(&str) -> Value) -> Value {
     };
     let listed = cockpit_core::groups::load();
     let (github, groups) = (pick("inbox"), pick("groups"));
-    let tab = args["tab"].as_str().filter(|t| [TAB_ALL, TAB_GITHUB, TAB_ARCHIVED].contains(t) || cockpit_core::groups::id_of(t).is_some());
+    let tab = args["tab"].as_str().filter(|t| [TAB_ALL, TAB_GITHUB, TAB_CLEANUP, TAB_ARCHIVED].contains(t) || cockpit_core::groups::id_of(t).is_some());
     let source = args["source"].as_str().filter(|s| crate::inputs::is_group_id(s));
+    let all = crate::inputs::all_inbox(github.clone(), groups.as_ref(), &listed);
+    wake(github.as_ref(), groups.as_ref(), &listed, all.as_ref());
+    let worktrees = crate::worktrees::scan(&files::config(), crate::inputs::merged(all.as_ref()));
     let inputs = match (tab, source) {
-        (Some(TAB_ALL | TAB_ARCHIVED), _) => Inputs::of(crate::inputs::all_inbox(github.clone(), groups.as_ref(), &listed), pick("ci"), pick("brief")),
-        (Some(TAB_GITHUB), _) | (None, None) => Inputs::of(crate::inputs::github_inbox(github.clone()), pick("ci"), pick("brief")),
-        (Some(tab), _) => Inputs::of(crate::inputs::group_inbox(groups.as_ref(), cockpit_core::groups::id_of(tab).unwrap_or_default()), None, None),
-        (None, Some(id)) => Inputs::of(crate::inputs::group_inbox(groups.as_ref(), id), None, None),
+        (Some(TAB_ALL | TAB_CLEANUP | TAB_ARCHIVED), _) => Inputs::with(all.clone(), pick("ci"), pick("brief"), worktrees.clone()),
+        (Some(TAB_GITHUB), _) | (None, None) => Inputs::with(crate::inputs::github_inbox(github.clone()), pick("ci"), pick("brief"), worktrees.clone()),
+        (Some(tab), _) => {
+            Inputs::with(crate::inputs::group_inbox(groups.as_ref(), cockpit_core::groups::id_of(tab).unwrap_or_default()), None, None, worktrees.clone())
+        }
+        (None, Some(id)) => Inputs::with(crate::inputs::group_inbox(groups.as_ref(), id), None, None, worktrees.clone()),
     };
     static LOCAL: Mutex<Option<Local>> = Mutex::new(None);
     let mut local = LOCAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -67,27 +85,58 @@ pub fn view(args: &Value, doc: &dyn Fn(&str) -> Value) -> Value {
     if let Some(tab) = tab {
         on_tab(&mut out, tab, &inputs);
     }
-    let hidden = (crate::archive::load(), crate::archive::keys(&inputs.ignored));
-    out["tabs"] = Value::Array(tabs(github, groups.as_ref(), &listed, &inputs.muted, &hidden, inputs.ignored.len()));
+    let cleanup = all.as_ref().map_or(0, |all| model::cleanup_of(all, &worktrees, local).children.len());
+    let hidden = Hidden { archived: crate::archive::load(), ignored: crate::archive::keys(&inputs.ignored), snoozed: crate::archive::load_snoozed() };
+    out["tabs"] = Value::Array(tabs(github, groups.as_ref(), &listed, &inputs.muted, &hidden, inputs.ignored.len(), cleanup));
     out
 }
 
+/// Ends the snoozes whose listed PR moved, and notes those whose PR is missing (`cockpit_core::snoozed::review`: gone
+/// after a week missing), judged against every source read so far (one not read yet keeps its entries); snoozed.json is
+/// written only when an entry changed.
+fn wake(github: Option<&Value>, groups: Option<&Value>, listed: &[cockpit_core::groups::Listed], all: Option<&Value>) {
+    let entries = crate::archive::load_snoozed();
+    let Some(all) = all.filter(|_| !entries.is_empty()) else { return };
+    let github_read = github.is_some_and(|d| d["version"].as_i64() == Some(model::INBOX_VERSION));
+    // A group's code is read once its lists are there; until then the document may hold its name and tasks alone.
+    let groups_read: HashSet<String> = listed
+        .iter()
+        .filter(|g| g.code.is_some())
+        .filter(|g| groups.is_some_and(|d| d[g.id.as_str()]["mine"].is_array() && d[g.id.as_str()]["direct"].is_array()))
+        .map(|g| cockpit_core::groups::source(&g.id))
+        .collect();
+    let covered = |source: &str| if source == cockpit_core::ignored::GITHUB_SOURCE { github_read } else { groups_read.contains(source) };
+    let mut prs: HashMap<String, Vec<&Value>> = HashMap::new();
+    for pr in crate::archive::LISTS.iter().flat_map(|name| list(all, name)) {
+        prs.entry(s(pr, "url").to_string()).or_default().push(pr);
+    }
+    let changes = cockpit_core::snoozed::review(&entries, &prs, &covered, cockpit_core::seen::now_ms());
+    if let Err(e) = cockpit_core::snoozed::apply(&changes) {
+        eprintln!("cockpit inbox: {}: {e}", cockpit_core::snoozed::path().display());
+    }
+}
+
 /// The view as a tab shows it: the archived section only on the Archived tab, where it is all there is, unfolded, with
-/// the ignored PRs beside it.
+/// the ignored PRs beside it; the worktrees to clean up only on the Clean up tab, where they are all there is.
 pub fn on_tab(out: &mut Value, tab: &str, inputs: &Inputs) {
     out["tab"] = json!(tab);
     if tab == TAB_ARCHIVED {
         let sections = [model::archived(&inputs.archived, false), model::ignored(&inputs.ignored)];
         out["sections"] = Value::Array(sections.iter().map(|row| row_json(row, "")).collect());
     } else if let Some(sections) = out["sections"].as_array_mut() {
-        sections.retain(|s| s["key"] != crate::archive::ARCHIVED);
+        if tab == TAB_CLEANUP {
+            sections.retain(|s| s["key"] == model::CLEANUP);
+        } else {
+            sections.retain(|s| s["key"] != crate::archive::ARCHIVED && s["key"] != model::CLEANUP);
+        }
     }
 }
 
 /// How many requests a document lists once the hidden ones are taken out: unique URLs over those asked of me, of my
 /// team (but in muted repos) and mine; and how many archived ones are still open.
-fn count(doc: Option<Value>, muted: &[String], (archived, ignored): &(Vec<String>, Vec<String>)) -> (usize, usize, HashSet<String>) {
-    let (kept, taken) = crate::archive::split(doc, archived, ignored);
+fn count(doc: Option<Value>, muted: &[String], hidden: &Hidden) -> (usize, usize, HashSet<String>) {
+    let (kept, taken) = crate::archive::split(doc, &hidden.archived, &hidden.ignored);
+    let (kept, _) = crate::archive::snooze(kept, &hidden.snoozed);
     let kept = kept.unwrap_or(Value::Null);
     let team = list(&kept, "team").iter().filter(|pr| !muted.iter().any(|m| pr["repo"] == m.as_str()));
     let urls: HashSet<String> = list(&kept, "direct").iter().chain(team).chain(list(&kept, "mine")).map(|pr| s(pr, "url").to_string()).collect();
@@ -96,14 +145,16 @@ fn count(doc: Option<Value>, muted: &[String], (archived, ignored): &(Vec<String
 }
 
 /// The tabs, each with its count: All, GitHub (when a group has code to tell it apart from), each code group in the
-/// config's order, and Archived (the archived PRs still open and the ignored ones).
+/// config's order, Clean up (when a worktree is to clean up), and Archived (the archived PRs still open and the ignored
+/// ones). The snoozed PRs count in none.
 pub fn tabs(
     github: Option<Value>,
     groups: Option<&Value>,
     listed: &[cockpit_core::groups::Listed],
     muted: &[String],
-    hidden: &(Vec<String>, Vec<String>),
+    hidden: &Hidden,
     ignored: usize,
+    cleanup: usize,
 ) -> Vec<Value> {
     let tab = |id: &str, label: &str, kind: &str, count: usize| json!({"id": id, "label": label, "kind": kind, "count": count});
     let (github_count, mut archived, mut all) = count(crate::inputs::github_inbox(github), muted, hidden);
@@ -120,6 +171,9 @@ pub fn tabs(
     }
     let mut out = vec![tab(TAB_ALL, LABEL_ALL, KIND_ALL, all.len())];
     out.extend(middle);
+    if cleanup > 0 {
+        out.push(tab(TAB_CLEANUP, LABEL_CLEANUP, KIND_CLEANUP, cleanup));
+    }
     out.push(tab(TAB_ARCHIVED, LABEL_ARCHIVED, KIND_ARCHIVED, archived + ignored));
     out
 }
@@ -323,6 +377,7 @@ fn kind(kind: Kind) -> &'static str {
         Kind::Muted => "muted",
         Kind::Archived => "archived",
         Kind::Ignored => "ignored",
+        Kind::Snoozed => "snoozed",
         Kind::Worktree => "worktree",
     }
 }
@@ -472,23 +527,31 @@ mod tests {
         let github = json!({"version": 1, "direct": [{"url": "https://github.com/acme/api/pull/1"}, {"url": "https://github.com/acme/api/pull/2"}],
             "team": [{"repo": "noisy", "url": "https://github.com/acme/noisy/pull/3"}, {"repo": "web", "url": "https://github.com/acme/web/pull/4"}],
             "mine": [{"url": "https://github.com/acme/api/pull/1"}, {"url": "https://github.com/acme/docs/pull/5"}]});
-        let hidden = (vec!["https://github.com/acme/docs/pull/5".to_string()], vec!["https://git.test/acme/web/-/merge_requests/2".to_string()]);
-        let tabs = tabs(Some(github.clone()), Some(&groups_doc()), &listed(), &["noisy".to_string()], &hidden, 2);
+        let hidden = Hidden {
+            archived: vec!["https://github.com/acme/docs/pull/5".to_string()],
+            ignored: vec!["https://git.test/acme/web/-/merge_requests/2".to_string()],
+            snoozed: vec![cockpit_core::snoozed::pr_entry(&json!({"url": "https://github.com/acme/web/pull/4", "repo": "web"}))],
+        };
+        let tabs = tabs(Some(github.clone()), Some(&groups_doc()), &listed(), &["noisy".to_string()], &hidden, 2, 0);
         let seen: Vec<(&str, &str, &str, u64)> =
             tabs.iter().map(|t| (t["id"].as_str().unwrap(), t["label"].as_str().unwrap(), t["kind"].as_str().unwrap(), t["count"].as_u64().unwrap())).collect();
         assert_eq!(
             seen,
             [
-                ("all", "All", "all", 5),
-                ("github", "GitHub", "github", 3),
+                ("all", "All", "all", 4),
+                ("github", "GitHub", "github", 2),
                 ("group:acme", "Acme", "group", 1),
                 ("group:beta", "Beta", "group", 1),
                 ("archived", "Archived", "archived", 3)
             ],
-            "the archived count is the archived PRs still open and the ignored entries"
+            "the archived count is the archived PRs still open and the ignored entries; a snoozed one counts nowhere"
         );
-        let alone = super::tabs(Some(github), None, &[], &[], &(vec![], vec![]), 0);
+        let alone = super::tabs(Some(github.clone()), None, &[], &[], &Hidden::default(), 0, 0);
         assert_eq!(alone.iter().map(|t| t["id"].as_str().unwrap()).collect::<Vec<_>>(), ["all", "archived"], "no GitHub tab with no group to tell apart");
+        let cleaning = super::tabs(Some(github), None, &[], &[], &Hidden::default(), 0, 3);
+        let ids: Vec<(&str, u64)> = cleaning.iter().map(|t| (t["id"].as_str().unwrap(), t["count"].as_u64().unwrap())).collect();
+        assert_eq!(ids, [("all", 5), (TAB_CLEANUP, 3), ("archived", 0)], "Clean up shows once a worktree is to clean up, before Archived");
+        assert_eq!(cleaning[1]["label"], LABEL_CLEANUP);
     }
 
     #[test]
@@ -523,6 +586,92 @@ mod tests {
         let mut acts = Vec::new();
         labels(&all_tab, &mut acts);
         assert!(acts.iter().any(|l| l == "ignore"), "the rows can be ignored");
+    }
+
+    #[test]
+    fn a_snoozed_pr_waits_folded_at_the_bottom_of_its_tab_and_the_archived_tab_leaves_it_out() {
+        facts::freeze("2026-10-28T10:00:00Z");
+        let data = fixture("inbox.json");
+        let pr = list(&data, "mine")[0].clone();
+        let url = s(&pr, "url").to_string();
+        let mut local = Local::fixed(HashMap::new(), Vec::new());
+        let config = Config::from(json!({}));
+        let awake = model_of(&Inputs { data: Some(data.clone()), ..Inputs::default() }, &config, false, &mut local, json!({}));
+        let mut acts = Vec::new();
+        labels(&awake, &mut acts);
+        assert!(acts.iter().any(|l| l == model::SNOOZE.0), "the rows can be snoozed");
+        let (data, snoozed) = crate::archive::snooze(Some(data), &[model::snoozed_entry(&pr)]);
+        let inputs = Inputs { data, snoozed, ..Inputs::default() };
+        let mut out = model_of(&inputs, &config, false, &mut local, json!({}));
+        on_tab(&mut out, TAB_ALL, &inputs);
+        let sections = out["sections"].as_array().unwrap();
+        let last = sections.last().unwrap();
+        assert_eq!((last["key"].as_str(), last["expand"].as_bool(), last["title"].as_str()), (Some(model::SNOOZED), Some(false), Some(model::SNOOZED_TITLE)));
+        let row = &last["children"][0];
+        assert_eq!((row["kind"].as_str(), row["key"].as_str(), row["item"]["hidden"].as_str()), (Some("snoozed"), Some(url.as_str()), Some("snoozed")));
+        let wake = row["acts"].as_array().unwrap().iter().find(|a| a["label"] == model::UNSNOOZE.0).unwrap();
+        assert_eq!((wake["key"].as_str(), &wake["call"]), (Some("u"), &json!({"fn": model::SET_SNOOZED, "args": [url, false]})));
+        let elsewhere = sections.iter().take(sections.len() - 1).any(|s| s.to_string().contains(&format!("\"key\":\"{url}\"")));
+        assert!(!elsewhere, "it left its own section");
+        on_tab(&mut out, TAB_ARCHIVED, &inputs);
+        assert!(!out["sections"].as_array().unwrap().iter().any(|s| s["key"] == model::SNOOZED));
+    }
+
+    #[test]
+    fn a_build_ends_the_snoozes_whose_pr_moved_notes_a_missing_one_and_leaves_the_file_when_nothing_changed() {
+        crate::test_home::home();
+        let path = cockpit_core::snoozed::path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let github = json!({"version": model::INBOX_VERSION, "direct": [{"url": "https://github.com/acme/api/pull/1", "ci": "PENDING"},
+            {"url": "https://github.com/acme/api/pull/2", "ci": "SUCCESS"}], "mine": []});
+        let groups = json!({"acme": {"name": "Acme", "direct": [], "mine": [group_pr("acme", 7)], "merged": []}, "beta": {"name": "Beta"}});
+        let was = |url: &str, ci: &str, source: &str| {
+            let mut entry = cockpit_core::snoozed::pr_entry(&json!({"url": url, "ci": ci}));
+            entry["source"] = json!(source);
+            entry
+        };
+        let asleep = was("https://github.com/acme/api/pull/1", "PENDING", "github");
+        let moved = was("https://github.com/acme/api/pull/2", "PENDING", "github");
+        let closed = was("https://git.test/acme/web/-/merge_requests/9", "SUCCESS", "group:acme");
+        let unread = was("https://git.test/beta/web/-/merge_requests/3", "SUCCESS", "group:beta");
+        std::fs::write(&path, json!([asleep, moved, closed, unread]).to_string()).unwrap();
+        let build = || {
+            let all = crate::inputs::all_inbox(Some(github.clone()), Some(&groups), &listed());
+            wake(Some(&github), Some(&groups), &listed(), all.as_ref());
+        };
+        build();
+        let left = cockpit_core::snoozed::load();
+        let keys: Vec<&str> = left.iter().map(|e| e["key"].as_str().unwrap()).collect();
+        assert_eq!(keys, [asleep["key"].as_str().unwrap(), closed["key"].as_str().unwrap(), unread["key"].as_str().unwrap()], "the moved one ends");
+        assert!(left[1][cockpit_core::snoozed::MISSING_SINCE].is_u64(), "a missing one is kept, noted since when (a fetch may be partial)");
+        assert!(left[0][cockpit_core::snoozed::MISSING_SINCE].is_null() && left[2][cockpit_core::snoozed::MISSING_SINCE].is_null());
+        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+        build();
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), written, "nothing changed: the file is left alone");
+        let (_, shown) = crate::archive::snooze(crate::inputs::all_inbox(Some(github.clone()), Some(&groups), &listed()), &left);
+        assert_eq!(shown.len(), 1, "a missing one has no PR to show under Snoozed");
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn the_worktrees_to_clean_up_show_on_their_own_tab_alone() {
+        let mut data = fixture("inbox.json");
+        data["merged"] = json!([{"repo": "api", "branch": "me/old", "headSha": "abc"}]);
+        let tree = json!({"path": "/w/api/old", "repo": "api", "branch": "me/old", "changes": 0, "merged": true, "blockers": []});
+        let inputs = Inputs { data: Some(data.clone()), worktrees: vec![tree.clone()], ..Inputs::default() };
+        let mut local = Local::fixed(HashMap::new(), Vec::new());
+        let config = Config::from(json!({}));
+        assert_eq!(model::cleanup_of(&data, &[tree], &mut local).children.len(), 1, "what the tab counts");
+        let keys = |out: &Value| out["sections"].as_array().unwrap().iter().map(|s| s["key"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let mut all = model_of(&inputs, &config, false, &mut local, json!({}));
+        assert!(keys(&all).contains(&model::CLEANUP.to_string()), "the model builds it");
+        on_tab(&mut all, TAB_ALL, &inputs);
+        assert!(!keys(&all).contains(&model::CLEANUP.to_string()), "no source tab lists it");
+        let mut cleanup = model_of(&inputs, &config, false, &mut local, json!({}));
+        on_tab(&mut cleanup, TAB_CLEANUP, &inputs);
+        assert_eq!(keys(&cleanup), [model::CLEANUP]);
+        let remove = cleanup["sections"][0]["children"][0]["acts"].as_array().unwrap().iter().any(|a| a["call"]["fn"] == "remove_worktree");
+        assert!(remove, "its rows keep their Remove");
     }
 
     #[test]

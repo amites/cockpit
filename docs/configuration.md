@@ -44,7 +44,7 @@ itself and need no `tools`.
 | `platform` | Deploys and preview environments: `previewPrefix`, `previewDashboardUrl`, `workflowUrl`, `previewDefaults`. |
 | `metabase`, `datadog` | `{server}` — the connectors `show` panes refresh from. |
 | `servers` | The MCP servers cockpit calls itself, with their URL or command. Written by setup for agents other than Claude Code. |
-| `groups` | [Project groups](groups.md): each a folder with its own code requests and to-do tasks, read through scripts or servers of its own and shown as tabs of the Inbox and To-do spaces. Ignoring a row (`i`) is kept in `ignored.json` beside `archived.json`; editing an ignored `todo.md` item's text un-ignores it. |
+| `groups` | [Project groups](groups.md): each a folder with its own code requests and to-do tasks, read through scripts or servers of its own and shown as tabs of the Inbox and To-do spaces. Ignoring a row (`i`) is kept in `ignored.json` beside `archived.json`; editing an ignored `todo.md` item's text un-ignores it. Snoozing a PR row (`z`) is kept in `snoozed.json` until the PR changes. |
 | `refresh` | Seconds between fetches, per source (`github`, `tickets`, `ci`, `mail`, `calendar`, `platform`, `monitor`). |
 
 ## What cockpit does on its own

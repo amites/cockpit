@@ -115,8 +115,8 @@ pub fn model(inputs: &Inputs, ctx: &Ctx, local: &mut Local) -> (Vec<Line<'static
     if let Some(today) = today(inputs.brief.as_ref(), inputs.routines.as_ref()) {
         top.push(today);
     }
-    // An archived PR of mine is still open: its branch keeps its sessions and worktrees from reading as merged.
-    let mine: Vec<Value> = list(&archive::rejoin(data, &inputs.archived), "mine").to_vec();
+    // An archived or snoozed PR of mine is still open: its branch keeps its sessions and worktrees from reading as merged.
+    let mine: Vec<Value> = list(&archive::rejoin(&archive::rejoin(data, &inputs.archived), &inputs.snoozed), "mine").to_vec();
     let mut alerts = alerts(data, &mine, &ci, ctx.config, local);
     for row in start_rows(&inputs.starts) {
         alerts.add(row);
@@ -135,6 +135,9 @@ pub fn model(inputs: &Inputs, ctx: &Ctx, local: &mut Local) -> (Vec<Line<'static
     }
     if inputs.archived.iter().any(is_archived) {
         top.push(archived(&inputs.archived, true));
+    }
+    if !inputs.snoozed.is_empty() {
+        top.push(snoozed(&inputs.snoozed));
     }
     (head, top)
 }
@@ -329,11 +332,25 @@ fn alerts(data: &Value, mine: &[Value], ci: &Value, config: &Config, local: &mut
     alerts
 }
 
+/// The key of the section of worktrees to clean up.
+pub const CLEANUP: &str = "cleanup";
+/// The key of the section of snoozed PRs, its heading, and what its rows say of each.
+pub const SNOOZED: &str = "snoozed";
+pub const SNOOZED_TITLE: &str = "Snoozed";
+const SNOOZED_NOTE: &str = "snoozed until it changes";
+
+/// The worktrees to clean up from a whole inbox document as the code host lists it (nothing taken out): what
+/// `model`'s own section lists when it reads that document.
+pub fn cleanup_of(data: &Value, worktrees: &[Value], local: &mut Local) -> Row {
+    let merged: HashSet<(String, String)> = list(data, "merged").iter().map(|m| (s(m, "repo").into(), s(m, "branch").into())).collect();
+    cleanup(worktrees, &merged, list(data, "mine"), local)
+}
+
 /// The worktrees to clean up: those of merged branches with no open PR, and those holding work, each saying what keeps
 /// it (`cockpit_core::cleanup`'s words). One a live session works on is the Alerts' to say; removing is refused while
 /// anything keeps it.
 fn cleanup(worktrees: &[Value], merged: &HashSet<(String, String)>, mine: &[Value], local: &mut Local) -> Row {
-    let mut section = Row::text("cleanup", heading("worktree", "To clean up", ""));
+    let mut section = Row::text(CLEANUP, heading("worktree", "To clean up", ""));
     let open: HashSet<(String, String)> = mine.iter().map(|pr| (s(pr, "repo").into(), s(pr, "branch").into())).collect();
     let live: HashSet<(String, String)> = local.agents().into_iter().map(|(repo, branch, _)| (repo, branch)).collect();
     for tree in worktrees {
@@ -381,6 +398,7 @@ fn review_row(pr: &Value) -> Row {
     }
     acts.push(archive_act(pr, true));
     acts.push(ignore_act(pr));
+    acts.push(snooze_act(pr));
     let by = if s(pr, "authorName").is_empty() { s(pr, "author") } else { s(pr, "authorName") };
     let asked = if is_direct { "asked of you" } else { "asked of your team" };
     let info = vec![
@@ -408,9 +426,13 @@ fn review_row(pr: &Value) -> Row {
 /// The label and key of the act that ignores a PR, and of the one that brings back an archived or ignored one.
 pub const IGNORE: (&str, char) = ("ignore", 'i');
 pub const RESTORE: (&str, char) = ("restore", 'u');
-/// The hub's actions that archive and ignore.
+/// The label and key of the act that snoozes a PR until it moves, and of the one that wakes it now.
+pub const SNOOZE: (&str, char) = ("snooze", 'z');
+pub const UNSNOOZE: (&str, char) = ("unsnooze", 'u');
+/// The hub's actions that archive, ignore and snooze.
 const SET_ARCHIVED: &str = "set_archived";
 const SET_IGNORED: &str = "set_ignored";
+pub const SET_SNOOZED: &str = "set_snoozed";
 
 /// Archives a PR: it leaves the inbox and waits under Archived while it is open.
 pub fn archive_act(pr: &Value, on: bool) -> RowAct {
@@ -427,6 +449,55 @@ pub fn ignored_entry(pr: &Value) -> Value {
 /// Ignores a PR: it leaves the inbox for good, listed under Archived until restored.
 pub fn ignore_act(pr: &Value) -> RowAct {
     RowAct::new(IGNORE.0, IGNORE.1, call(SET_IGNORED, vec![ignored_entry(pr), json!(true)]))
+}
+
+/// A PR's snoozed entry (`cockpit_core::snoozed::pr_entry`, its fingerprint as listed now), its reference as the rows
+/// say it.
+pub fn snoozed_entry(pr: &Value) -> Value {
+    let mut entry = cockpit_core::snoozed::pr_entry(pr);
+    entry["ref"] = json!(reference(pr));
+    entry
+}
+
+/// Snoozes a PR: it leaves the inbox until something happens on it, waiting under its tab's Snoozed.
+pub fn snooze_act(pr: &Value) -> RowAct {
+    RowAct::new(SNOOZE.0, SNOOZE.1, call(SET_SNOOZED, vec![snoozed_entry(pr), json!(true)]))
+}
+
+/// The snoozed PRs still asleep, folded: each woken now with `u` (unsnooze) or opened; one that moves or closes leaves
+/// by itself.
+pub fn snoozed(prs: &[Value]) -> Row {
+    let mut section = Row::text(SNOOZED, heading("snooze", SNOOZED_TITLE, &prs.len().to_string())).folded();
+    for pr in prs {
+        let from = archived_from(pr);
+        let info = vec![
+            Line::from(vec![Span::styled(format!("{}  ", reference(pr)), dim()), Span::styled(s(pr, "title").to_string(), strong())]),
+            Line::styled(format!("{SNOOZED_NOTE} · {from} · updated {} ago", ago(s(pr, "updatedAt"))), dim()),
+            Line::styled(s(pr, "url").to_string(), dim()),
+        ];
+        let cells = Cells {
+            lead: vec![(icon("snooze").into(), dim())],
+            reference: (reference(pr), dim()),
+            title: (s(pr, "title").into(), dim()),
+            notes: (from.into(), dim()),
+            age: ago(s(pr, "updatedAt")),
+        };
+        let wake = RowAct::new(UNSNOOZE.0, UNSNOOZE.1, call(SET_SNOOZED, vec![json!(s(pr, "url")), json!(false)])).main();
+        let acts = vec![wake, RowAct::new("open", 'o', open(s(pr, "url")))];
+        let mut item = pr.clone();
+        item["hidden"] = json!(archive::SNOOZED);
+        section.add(
+            Row::cells(s(pr, "url"), cells, format!("{} {}", reference(pr), s(pr, "title")))
+                .acts(acts)
+                .primary(call("details", vec![pr.clone()]))
+                .info(info)
+                .status(s(pr, "url"))
+                .section(SNOOZED_TITLE)
+                .kind(Kind::Snoozed)
+                .item(&item),
+        );
+    }
+    section
 }
 
 /// Whether a PR taken out of the lists was archived (rather than ignored).

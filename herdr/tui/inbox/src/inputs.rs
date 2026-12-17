@@ -1,4 +1,4 @@
-//! What one rebuild reads: the documents the hub pushes, the muted repos, the archived and ignored PRs and Claude's spend
+//! What one rebuild reads: the documents the hub pushes, the muted repos, the archived, ignored and snoozed PRs and Claude's spend
 //! per ticket, read once and handed to the model, so the model itself never touches a file and tests can feed it
 //! fixtures. Every PR carries the source it came from (`source`, `sourceLabel`): GitHub's, or a project group's.
 
@@ -23,6 +23,8 @@ pub struct Inputs {
     pub archived: Vec<Value>,
     /// The ignored PRs' entries, open or not (`cockpit_core::ignored`).
     pub ignored: Vec<Value>,
+    /// The snoozed PRs still asleep, marked like the archived ones (`archive::snooze`); `data` holds them no more.
+    pub snoozed: Vec<Value>,
     /// What each ticket cost, in US dollars, summed over the sessions that worked on it.
     pub costs: HashMap<String, f64>,
     /// The linked worktrees of the repos: {path, repo, branch, changes}.
@@ -152,19 +154,16 @@ impl Inputs {
         Self { routines, ..Self::with(data, docs.get("ci").cloned(), docs.get("brief").cloned(), worktrees) }
     }
 
-    /// The documents given, with what the inbox reads on disk beside them.
-    pub fn of(data: Option<Value>, ci: Option<Value>, brief: Option<Value>) -> Self {
-        let worktrees = crate::worktrees::scan(&files::config(), merged(data.as_ref()));
-        Self::with(data, ci, brief, worktrees)
-    }
-
-    fn with(data: Option<Value>, ci: Option<Value>, brief: Option<Value>, worktrees: Vec<Value>) -> Self {
+    /// The documents given and the worktrees as scanned, with what the inbox reads on disk beside them.
+    pub fn with(data: Option<Value>, ci: Option<Value>, brief: Option<Value>, worktrees: Vec<Value>) -> Self {
         let ignored = crate::archive::load_ignored();
         let (data, archived) = crate::archive::split(data, &crate::archive::load(), &crate::archive::keys(&ignored));
+        let (data, snoozed) = crate::archive::snooze(data, &crate::archive::load_snoozed());
         Self {
             data,
             archived,
             ignored,
+            snoozed,
             ci: ci.unwrap_or_else(|| json!({"runs": []})),
             brief,
             muted: muted(),
@@ -179,7 +178,7 @@ impl Inputs {
 }
 
 /// The code host's merged pull requests, from the inbox document.
-fn merged(data: Option<&Value>) -> &[Value] {
+pub fn merged(data: Option<&Value>) -> &[Value] {
     data.and_then(|d| d["merged"].as_array()).map_or(&[], Vec::as_slice)
 }
 

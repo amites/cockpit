@@ -6,7 +6,9 @@ import { test } from "node:test";
 /** inbox.js with every native import stubbed: only the cleanup's own logic runs. `shared` answers the shared state reads. */
 async function load(shared = () => "cockpit", written = []) {
   const context = createContext({ console });
-  const imports = { herdr: { shared, setShared: (k, v) => written.push([k, v]), settings: () => ({}) }, net: { default: {} } };
+  // The theme only colours what take() flashes.
+  const theme = () => ({ foreground: "#eeeeee", muted: "#aaaaaa", dim: "#888888", background: "#101010", border: "#333333" });
+  const imports = { herdr: { shared, setShared: (k, v) => written.push([k, v]), settings: () => ({}), theme }, net: { default: {} } };
   const sources = new Map(), modules = new Map();
   const folder = new URL("../mods/cockpit/", import.meta.url);
   for (const name of await readdir(folder)) {
@@ -171,4 +173,70 @@ test("a tab switch asks the hub for that tab's rows, and a legacy group screen k
   box.source = "acme";
   assert.deepEqual(plain(box.viewArgs()), { group: "feature", source: "acme" });
   assert.equal(box.pickedTab(), null);
+});
+
+const SNOOZED_ROW = { key: "https://github.com/acme/api/pull/7", path: "/snoozed/https://github.com/acme/api/pull/7", kind: "snoozed", name: "api#7", acts: [], item: { url: "https://github.com/acme/api/pull/7", hidden: "snoozed" } };
+const SECTIONS = [
+  { key: "review", path: "/review", kind: "plain", title: "Review", expand: true, acts: [], children: [{ key: "r1", path: "/review/r1", kind: "review", name: "web#1", acts: [], item: {} }] },
+  { key: "snoozed", path: "/snoozed", kind: "plain", title: "Snoozed", expand: false, acts: [], children: [SNOOZED_ROW] },
+  { key: "work", path: "/work", kind: "plain", title: "Work", expand: true, acts: [], children: [{ key: "p1", path: "/work/p1", kind: "pr", name: "api#1", acts: [], item: {} }] },
+];
+const TABS = [{ id: "all", label: "All", count: 2 }, { id: "archived", label: "Archived", count: 0 }];
+
+/** An inbox on a model the hub sent, with the shared state these keys hold. */
+async function boxOn(state, model) {
+  const written = [];
+  const Inbox = await load((key) => state[key], written);
+  const box = Object.create(Inbox.prototype);
+  Object.assign(box, {
+    model: null, tab: state["cockpit.inbox.tab"] ?? null, filter: "", folds: new Map(), unfolded: new Set(), picked: new Set(), pending: new Map(),
+    seenNow: new Set(), flashes: { start() {} }, toasts: { push() {} }, source: null, followTab() {}, settle() {},
+  });
+  box.take(model, cx());
+  return { box, written };
+}
+
+test("a tab's snoozed PRs come last, folded, and stay out of its other sections", async () => {
+  const { box } = await boxOn({}, { state: "ok", tabs: TABS, sections: SECTIONS });
+  const sections = box.model.sections;
+  assert.equal(sections.at(-1).key, "snoozed");
+  assert.equal(box.isOpen(sections.at(-1)), false, "folded until opened");
+  assert.ok(!sections.slice(0, -1).some((s) => JSON.stringify(s).includes(SNOOZED_ROW.key)));
+  box.toggleFold(sections.at(-1));
+  assert.ok(box.visible().some((v) => v.row.kind === "snoozed"), "a click on its heading opens it");
+});
+
+test("the board is the person's pick, toggled for every screen, and leaves Clean up and Archived as lists", async () => {
+  const state = { "cockpit.inbox.layout": "board", "cockpit.inbox.tab": "all" };
+  const { box, written } = await boxOn(state, { state: "ok", tabs: TABS, sections: SECTIONS });
+  assert.equal(box.boardOn(), true);
+  assert.deepEqual(plain(box.selectable().map((r) => r.path)), ["/review/r1", "/work/p1", "/snoozed"], "the cards, then the folded snoozed heading");
+  assert.equal(box.sel, "/review/r1");
+  box.boardMove("right");
+  assert.equal(box.sel, "/work/p1");
+  box.boardMove("down");
+  assert.equal(box.sel, "/snoozed");
+  box.boardMove("up");
+  assert.equal(box.sel, "/work/p1", "back up to the column it came from");
+  box.boardMove("down");
+  box.toggleLayout(cx());
+  assert.deepEqual(plain(written.at(-1)), ["cockpit.inbox.layout", "list"]);
+  box.tab = "archived";
+  assert.equal(box.boardOn(), false);
+  box.filter = "api";
+  box.tab = "all";
+  assert.equal(box.boardOn(), false, "a filter lists");
+});
+
+test("Clean up, once nothing is left to clean, hands the screen to All", async () => {
+  const written = [];
+  const Inbox = await load((key) => ({ "cockpit.inbox.tab": "cleanup" })[key], written);
+  const box = Object.create(Inbox.prototype);
+  let moved = null;
+  Object.assign(box, { tab: "cleanup", filter: "", folds: new Map(), unfolded: new Set(), picked: new Set(), flashes: { start() {} }, source: null, settle() {}, setTab: (id) => (moved = id) });
+  box.take({ state: "ok", tabs: TABS, sections: [] }, cx());
+  assert.equal(moved, "all");
+  moved = null;
+  box.take({ state: "ok", tabs: [...TABS, { id: "cleanup", label: "Clean up", count: 1 }], sections: [] }, cx());
+  assert.equal(moved, null, "listed: it stays");
 });

@@ -1,0 +1,43 @@
+{
+  "calls": [],
+  "error": null,
+  "files": {
+    "home/.config/cockpit/snoozed.json": [
+      {
+        "at": 0,
+        "fingerprint": {
+          "ci": "FAILURE",
+          "headOid": null,
+          "isDraft": false,
+          "review": "CHANGES_REQUESTED",
+          "updatedAt": null
+        },
+        "key": "https://github.com/acme/api/pull/4",
+        "ref": "api#4",
+        "source": "github",
+        "sourceLabel": "GitHub",
+        "title": "Google sign-in",
+        "url": "https://github.com/acme/api/pull/4"
+      },
+      {
+        "at": 0,
+        "fingerprint": {
+          "ci": "PENDING",
+          "headOid": "c0ffee",
+          "isDraft": false,
+          "review": "REVIEW_REQUIRED",
+          "updatedAt": "2026-10-28T09:00:00Z"
+        },
+        "key": "https://github.com/acme/web/pull/91",
+        "ref": "web#91",
+        "source": "github",
+        "sourceLabel": "GitHub",
+        "title": "Tidy the footer",
+        "url": "https://github.com/acme/web/pull/91"
+      }
+    ]
+  },
+  "note": "snoozed: back in the list once it changes",
+  "pending": {},
+  "refreshing": []
+}

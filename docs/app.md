@@ -1379,7 +1379,8 @@ Herdr app. In the app it writes no herdr tokens: what the TUI's sidebar rows sho
 ## View `inbox` (the inbox tree, both halves)
 
 Built by `cockpit_inbox::gui` from the same rows the TUI inbox draws (`model::model`), pushed again when the `inbox`,
-`ci` or `brief` documents change, a request's outcome lands, `muted.json`, `archived.json` or the costs change, or after
+`ci` or `brief` documents change, a request's outcome lands, `muted.json`, `archived.json`, `ignored.json`,
+`snoozed.json` or the costs change, or after
 its own action. Subscribe with `{name: "inbox", args: {group: "feature" | "status"}}` (feature by default).
 An archived PR (`a` on a review request or one of my PRs: `set_archived [url, true]`, its URL kept in the config folder's
 `archived.json`) leaves every section and count, and waits in the folded `archived` section (rows of kind `archived`,
@@ -1387,19 +1388,46 @@ An archived PR (`a` on a review request or one of my PRs: `set_archived [url, tr
 inbox reads the same file.
 An ignored PR or MR (`i` on a row: `set_ignored [entry, true]`, the entry kept in the config folder's `ignored.json`)
 is hidden for good: unlike an archived one it does not come back when the PR closes, only when it is restored.
+A snoozed PR or MR (`z` on a row: `set_snoozed [entry, true]`, the entry kept in the config folder's `snoozed.json`
+with the PR's `fingerprint`: its `ci`, `review`, `isDraft`, `headOid` and `updatedAt`, the fields every list carries
+alike) leaves its section and every tab's count until something happens on it. Each build compares the listed PR with
+its fingerprint: once it moves, the snooze ends, the PR is back in its section and the entry leaves `snoozed.json`. A
+PR missing from the lists is not taken as closed at once (a fetch can come back partial): its entry notes
+`missingSince`, drops it if the PR is listed again, and goes after a week missing. Judged per source, so a group not
+read yet keeps its entries; the file is written only when an entry changes, and only over entries still as they were
+read (one snoozed again meanwhile is kept). Until then it waits in the tab's `snoozed` section, last and folded (`expand: false`,
+rows of kind `snoozed`, `item.hidden: "snoozed"`), whose `unsnooze` act (`u`) calls `set_snoozed [url, false]`. An
+archived or ignored PR is never also snoozed, and a missing one is not listed there; the Archived tab lists no snoozed
+PR. `set_snoozed` takes the row's entry (fingerprint included) or a PR record, fingerprinted then; a bare URL is refused
+when snoozing (it wakes one fine), except a GitHub PR's URL the cached inbox lists, which the hub's inbox actions read
+as that PR (`land::shorthand`); a PR with nothing to fingerprint is refused too. Like `set_ignored` it never overwrites a
+`snoozed.json` that is no list.
 
 *Tabs.* A `tab` argument picks what the view lists: `all` (GitHub's rows and every group's merge requests, each row's
 `item` carrying `source` and `sourceLabel`, "GitHub" or the group's name), `github`, `group:<id>` (one group's, as the
-legacy `source: <id>` does) or `archived`. It wins over `source`; with neither, the view is the GitHub inbox as before.
-Every build carries `tabs: [{id, label, kind: "all" | "github" | "group" | "archived", count}]` in the order All,
-GitHub (left out when no group reads code), the groups in config order, Archived; a count is the unique PR URLs left
-after hiding, and Archived's is the archived-and-open plus the ignored. Only `all` and `archived` tag rows with a
+legacy `source: <id>` does), `cleanup` or `archived`. It wins over `source`; with neither, the view is the GitHub inbox
+as before. Every build carries `tabs: [{id, label, kind: "all" | "github" | "group" | "cleanup" | "archived", count}]`
+in the order All, GitHub (left out when no group reads code), the groups in config order, Clean up (left out while no
+worktree is to clean up), Archived; a count is the unique PR URLs left after hiding (archived, ignored and snoozed),
+Clean up's is its worktrees, and Archived's is the archived-and-open plus the ignored. The `cleanup` section (merged
+worktrees to remove, with their `remove worktree` and `go` acts) is listed on the `cleanup` tab alone, the only
+section there; the worktrees are scanned against every source's merges whichever tab asks. Only `all` and `archived` tag rows with a
 source. The `archived` tab has two sections, `archived` and `ignored` (kind `ignored`, noted "ignored · <source>"),
 each row's `item.hidden` saying which, with a `restore` act (`u`) that calls `set_archived [url, false]` or
 `set_ignored [entry, false]`. Every PR and review row has an `ignore` act (`i`). The mod keeps the tab in the shared
 state `cockpit.inbox.tab` (the sidebar, the commands and the screen agree on it), draws ui.js's `Tabs` under the
 header from `tabs`, picks a tab with `1`-`9` or steps with `{` and `}`, and subscribes again with `{group, tab}` on a
-change. The legacy `group-inbox` screen (a pinned group space) still follows `source` and draws no strip.
+change; a remembered `cleanup` the view no longer lists goes back to `all`. The legacy `group-inbox` screen (a pinned
+group space) still follows `source` and draws no strip.
+
+*Board.* The header's layout button and `b` switch the inbox between the list and a board (`board.js`), kept in the
+shared state `cockpit.inbox.layout` (`list`, the default, or `board`). The board draws a column per section of the tab
+in front (Today, Alerts, Reviews, Your PRs, Tickets: the snoozed section, Clean up and Archived are no column), each
+under a Home-style `StageHeading` with its count, its rows as Home's cards (`prcard.js`, the card both boards draw):
+the PR's checks, review and readiness as chips, its first actions on the card once hovered or selected, every action
+on a right click, its keys and the details panel as on the list. Columns sit side by side and wrap, and stack in a
+narrow panel; the arrows (and `j k`, `[ ]`) move within a column, across columns, and down to the snoozed section,
+which stays a folded list under the board. The Clean up and Archived tabs, and a typed filter, stay lists.
 
 ```jsonc
 {
