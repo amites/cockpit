@@ -6,6 +6,9 @@ use serde_json::{Value, json};
 use crate::mapping::{list_at, pick, text};
 use crate::tools::Tools;
 
+/// A request's field naming its head commit, when the source gives one.
+pub const HEAD_SHA: &str = "headSha";
+
 /// The config's code section with its defaults: no tools, the review and CI states as GitHub's.
 pub fn mapping(section: &Value) -> Value {
     let mut merged = json!({"name": "Code", "server": "", "tools": {}, "fields": {}, "reviews": {}, "checks": {}});
@@ -45,6 +48,8 @@ fn pr(raw: &Value, mapping: &Value, is_direct: bool) -> Value {
         "base": get("base"),
         // The request's local checkout, when the source knows one: actions open it before {reposDir}/{repo}.
         "localPath": get("localPath"),
+        // Its head commit, when the source gives one: CI news to its agent goes once per commit.
+        HEAD_SHA: get(HEAD_SHA),
     })
 }
 

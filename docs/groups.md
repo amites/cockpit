@@ -68,8 +68,8 @@ last line, and that line is the group's error.
 **Code.** `listReviews`, `listMine` and `listMerged` print `{"prs": [...]}` with cockpit's own field names: `repo`
 (the full path), `number`, `title`, `url`, `author`, `authorName`, `updatedAt`, `isDraft`, `review`
 (`APPROVED` / `CHANGES_REQUESTED` / `REVIEW_REQUIRED`), `ci` (`SUCCESS` / `FAILURE` / `PENDING`), `branch`, `base`,
-`mergedAt`, `mergeSha`, and `localPath` (the request's local checkout, where a review agent starts). `fields` maps other
-names, as for the `code` source. `merge` is never needed: a group without it refuses merges.
+`mergedAt`, `mergeSha`, `localPath` (the request's local checkout, where a review agent starts), and `headSha` (its head
+commit, so CI news to its agent goes once per commit). `fields` maps other names, as for the `code` source. `merge` is never needed: a group without it refuses merges.
 
 **To-do.** `list` prints `{"projects": [{id, name, sections: [{id, name}]}], "tasks": [{key, text, done, projectId,
 sectionId, section, due, url, order}]}`. `complete`, `reopen`, `add`, `update` and `move` take the values shown above.

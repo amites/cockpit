@@ -367,6 +367,23 @@ mod tests {
     }
 
     #[test]
+    fn a_group_request_turning_red_says_who_wrote_it() {
+        const MR: &str = "https://gitlab.example/acme/api/-/merge_requests/3";
+        let doc = |ci: &str| json!({"acme": {"mine": [{"repo": "api", "number": 3, "url": MR, "ci": ci}]}});
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = open(dir.path());
+        store.update(crate::feed::groups::DOC, |_| doc("SUCCESS"));
+        store.update(crate::feed::groups::DOC, |_| doc("FAILURE"));
+        std::thread::sleep(Duration::from_millis(2));
+        store.client_update(crate::feed::groups::DOC, |_| doc("SUCCESS"));
+        let events = store.events(0, 10);
+        let seen: Vec<(&str, &str, &str)> =
+            events.iter().map(|e| (e["kind"].as_str().unwrap(), e["by"].as_str().unwrap(), e[crate::events::GROUP].as_str().unwrap())).collect();
+        assert_eq!(seen, [("ci_passing", "client", "acme"), ("ci_failing", "hub", "acme")], "the hub's own fetch alone is by the hub");
+        assert_eq!((&events[1]["doc"], &events[1]["key"]), (&json!(crate::feed::groups::DOC), &json!(MR)));
+    }
+
+    #[test]
     fn subscribers_get_the_documents_then_each_change_of_theirs() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = open(dir.path());

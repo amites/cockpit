@@ -21,7 +21,7 @@ mod todo;
 
 pub use book::{read_books, runbooks_dir};
 #[cfg(test)]
-pub(crate) use inbox::pick_agent;
+pub(crate) use inbox::{CHECKOUT, LOCAL_PATH, pick_agent};
 pub(crate) use inbox::{agent_on, failure_lines, one_line, quoted};
 pub use land::{plan as start_plan, pr_merge};
 pub use start::{plan_json as start_work, running as start_running, view as start_view};
