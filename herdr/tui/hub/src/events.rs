@@ -27,6 +27,14 @@ fn pr_name(pr: &Value) -> String {
     format!("{}#{}", s(pr, "repo"), pr["number"])
 }
 
+/// The field an event about a project group's request carries: the group's id, so what acts on it knows its source.
+pub const GROUP: &str = "group";
+
+/// A project group's request (a GitLab MR) as GitLab names it: `repo!<n>`.
+fn mr_name(mr: &Value) -> String {
+    format!("{}!{}", s(mr, "repo"), mr["number"])
+}
+
 /// The events left once those about an archived PR (keyed by its URL) are dropped, but for its merge: an archived PR
 /// that lands is still news.
 pub fn without_archived(events: Vec<Value>, archived: &[String]) -> Vec<Value> {
@@ -51,6 +59,7 @@ pub fn of(doc: &str, before: &Value, after: &Value, inbox_doc: &Value) -> Vec<Va
         "ci" => ci(before, after, inbox_doc),
         "monitor" => monitor(before, after),
         "routines" => routines(before, after),
+        crate::feed::groups::DOC => groups(before, after),
         _ => Vec::new(),
     }
 }
@@ -82,11 +91,7 @@ fn inbox(before: &Value, after: &Value) -> Vec<Value> {
             out.push(event("inbox", "pr_opened", url, format!("📝 Opened: {name} {}", s(pr, "title"))));
             continue;
         };
-        match (ci_state(was), ci_state(pr)) {
-            (a, "failing") if a != "failing" => out.push(event("inbox", "ci_failing", url, format!("🔴 CI failing: {name}"))),
-            ("failing", "passing") => out.push(event("inbox", "ci_passing", url, format!("🟢 CI passing again: {name}"))),
-            _ => {}
-        }
+        out.extend(ci_turned(was, pr, url, &name));
         if pr["review"] != was["review"] {
             match s(pr, "review") {
                 "APPROVED" => out.push(event("inbox", "approved", url, format!("✅ Approved: {name}"))),
@@ -123,6 +128,33 @@ fn inbox(before: &Value, after: &Value) -> Vec<Value> {
                     out.push(event("inbox", "live", id, format!("🚀 Live: {id} {}#{} in {}", s(pr, "repo"), pr["number"], s(pr, "tag"))));
                 }
             }
+        }
+    }
+    out
+}
+
+/// CI turning red on a request, or green again after red.
+fn ci_turned(was: &Value, now: &Value, key: &str, name: &str) -> Option<Value> {
+    match (ci_state(was), ci_state(now)) {
+        (a, "failing") if a != "failing" => Some(event("inbox", "ci_failing", key, format!("🔴 CI failing: {name}"))),
+        ("failing", "passing") => Some(event("inbox", "ci_passing", key, format!("🟢 CI passing again: {name}"))),
+        _ => None,
+    }
+}
+
+/// CI turning on my requests of each project group, as on the inbox's own PRs, each event with its group's id; nothing
+/// for a group's first read of them, nor for a request new to it.
+fn groups(before: &Value, after: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    for (id, group) in after.as_object().into_iter().flatten() {
+        let Some(was_mine) = before[id]["mine"].as_array() else { continue };
+        let was_mine = by(was_mine, "url");
+        for mr in list(&group["mine"]).iter().filter(|m| !s(m, "url").is_empty()) {
+            let Some(was) = was_mine.get(s(mr, "url")) else { continue };
+            out.extend(ci_turned(was, mr, s(mr, "url"), &mr_name(mr)).map(|mut e| {
+                e[GROUP] = json!(id);
+                e
+            }));
         }
     }
     out
@@ -323,6 +355,27 @@ mod tests {
         ];
         let keys: Vec<String> = without_ignored(events, &[url.to_string()]).iter().map(|e| s(e, "key").to_string()).collect();
         assert_eq!(keys, ["https://github.com/acme/api/pull/1"]);
+    }
+
+    #[test]
+    fn ci_turning_on_my_group_requests_says_so_with_the_group() {
+        const MR: &str = "https://gitlab.example/acme/pms-backend/-/merge_requests/328";
+        let mr = |n: u32, url: &str, ci: &str| json!({"repo": "pms-backend", "number": n, "url": url, "ci": ci, GROUP: "acme"});
+        let doc = |mine: Value, direct: Value| json!({"acme": {"name": "Acme", "mine": mine, "direct": direct, "fresh": {}}});
+        let other = "https://gitlab.example/acme/web/-/merge_requests/9";
+        let before = doc(json!([mr(328, MR, "PENDING"), mr(7, "u7", "FAILURE")]), json!([mr(9, other, "SUCCESS")]));
+        let red = doc(json!([mr(328, MR, "FAILURE"), mr(7, "u7", "SUCCESS"), mr(8, "u8", "FAILURE")]), json!([mr(9, other, "FAILURE")]));
+        let events = of(crate::feed::groups::DOC, &before, &red, &Value::Null);
+        assert_eq!(titles(&events), ["🔴 CI failing: pms-backend!328", "🟢 CI passing again: pms-backend!7"], "not a request new to it, not another's");
+        assert_eq!(
+            (&events[0]["kind"], &events[0]["key"], &events[0][GROUP], &events[0]["app"]),
+            (&json!("ci_failing"), &json!(MR), &json!("acme"), &json!("inbox"))
+        );
+        assert_eq!(events[1]["kind"], "ci_passing");
+        assert!(of(crate::feed::groups::DOC, &red, &red, &Value::Null).is_empty(), "no turn, no news");
+        assert!(of(crate::feed::groups::DOC, &Value::Null, &red, &Value::Null).is_empty(), "a first version says nothing");
+        let first_read = json!({"acme": {"name": "Acme", "tasks": []}});
+        assert!(of(crate::feed::groups::DOC, &first_read, &red, &Value::Null).is_empty(), "nor a group's first read of its requests");
     }
 
     #[test]

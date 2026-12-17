@@ -34,8 +34,25 @@ pub const REFRESH_FILE: &str = "groups-refresh-request";
 /// Seconds between two reads of a group's code or tasks, unless the group's `every` says otherwise (at least 15).
 const DEFAULT_EVERY: u64 = 60;
 /// A script source prints cockpit's own field names, so its fields map to themselves unless the section maps them.
-const CODE_FIELDS: [&str; 15] =
-    ["repo", "number", "title", "url", "author", "authorName", "updatedAt", "isDraft", "review", "ci", "branch", "base", "mergeSha", "mergedAt", "localPath"];
+const CODE_FIELDS: [&str; 16] = [
+    "repo",
+    "number",
+    "title",
+    "url",
+    "author",
+    "authorName",
+    "updatedAt",
+    "isDraft",
+    "review",
+    "ci",
+    "branch",
+    "base",
+    "mergeSha",
+    "mergedAt",
+    "localPath",
+    HEAD_SHA,
+];
+pub(crate) use cockpit_connectors::code::HEAD_SHA;
 
 /// One group of the config.
 #[derive(Clone, Debug, PartialEq)]
@@ -325,13 +342,14 @@ mod tests {
     #[test]
     fn a_script_groups_requests_are_read_and_tagged() {
         let (group, section) = script_group(
-            r#"{"prs":[{"repo":"acme/api","number":3,"title":"T","url":"https://gitlab.test/acme/api/-/merge_requests/3","updatedAt":"2026-12-01","localPath":"/work/acme/api","review":"APPROVED","ci":"FAILURE"}]}"#,
+            r#"{"prs":[{"repo":"acme/api","number":3,"title":"T","url":"https://gitlab.test/acme/api/-/merge_requests/3","updatedAt":"2026-12-01","localPath":"/work/acme/api","review":"APPROVED","ci":"FAILURE","headSha":"c0ffee"}]}"#,
         );
         let read = read_code(&group, &section, &json!({})).unwrap();
         let row = &read["direct"][0];
         assert_eq!((row["number"].as_i64(), row["group"].as_str(), row["localPath"].as_str()), (Some(3), Some("acme"), Some("/work/acme/api")));
         assert_eq!((row["review"].as_str(), row["ci"].as_str(), row["slug"].as_str()), (Some("APPROVED"), Some("FAILURE"), Some("acme/api")));
         assert_eq!(read["mine"][0]["isDirect"], false);
+        assert_eq!(row[HEAD_SHA], "c0ffee", "its head commit, when the script gives one");
         assert_eq!(read["merged"], json!([]));
     }
 
