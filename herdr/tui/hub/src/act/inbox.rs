@@ -742,9 +742,16 @@ fn slug_of(url: &str) -> Option<String> {
 }
 
 /// The row of the agent on the PR: same repo by owner/name (an agent's PR from another repo never counts), on the PR's
-/// URL, else on its branch.
+/// URL, else on its branch. A project group's request with its checkout (`localPath`, a GitLab MR) is matched there.
 pub(crate) fn pick_agent(view: &Value, pr: &Value) -> Option<Value> {
     let (repo, slug) = (get(pr, "repo"), get(pr, "url").as_str().and_then(slug_of));
+    if let Some(checkout) = get(pr, LOCAL_PATH).as_str().filter(|p| !p.is_empty() && slug.is_none()) {
+        return pick_in_checkout(view, pr, checkout);
+    }
+    // A merge request with no checkout to match in: a repo's short name alone would reach another forge's agent.
+    if is_merge_request(pr) {
+        return None;
+    }
     let same_repo = |r: &&Value| {
         let theirs = r["pr"]["url"].as_str().and_then(slug_of);
         !repo.is_null() && r["repo"] == *repo && (theirs.is_none() || slug.is_none() || theirs == slug)
@@ -754,6 +761,39 @@ pub(crate) fn pick_agent(view: &Value, pr: &Value) -> Option<Value> {
     let on_pr = url.and_then(|u| rows.iter().find(|r| r["pr"]["url"] == u));
     let branch = get(pr, "branch").as_str().filter(|b| !b.is_empty());
     on_pr.or_else(|| branch.and_then(|b| rows.iter().find(|r| r["branch"] == b))).map(|r| (*r).clone())
+}
+
+/// A group request's field naming the folder of its repo's checkout.
+pub(crate) const LOCAL_PATH: &str = "localPath";
+/// An agents view row's field naming the folder of its main checkout, a worktree's included.
+pub(crate) const CHECKOUT: &str = "checkout";
+
+/// The row of the agent on a request whose checkout is `checkout`: in that checkout or a worktree of it only (an agent
+/// in another one never counts, whatever request it was matched to), on the request's URL, else on its branch.
+fn pick_in_checkout(view: &Value, pr: &Value, checkout: &str) -> Option<Value> {
+    let rows: Vec<&Value> = list(&view["agents"]).iter().filter(|r| r[CHECKOUT].as_str().is_some_and(|c| same_folder(c, checkout))).collect();
+    let url = get(pr, "url").as_str().filter(|u| !u.is_empty());
+    let on_pr = url.and_then(|u| rows.iter().find(|r| r["pr"]["url"] == u));
+    let branch = get(pr, "branch").as_str().filter(|b| !b.is_empty());
+    on_pr.or_else(|| branch.and_then(|b| rows.iter().find(|r| r["branch"] == b))).map(|r| (*r).clone())
+}
+
+/// Whether the request is a project group's merge request rather than a GitHub PR: it carries its group, or its URL is
+/// a merge request's.
+fn is_merge_request(pr: &Value) -> bool {
+    get(pr, GROUP).is_string() || get(pr, "url").as_str().is_some_and(|u| u.contains(MERGE_REQUESTS))
+}
+
+/// What a merge request's URL holds before its number.
+const MERGE_REQUESTS: &str = "/merge_requests/";
+/// A group request's field naming its group.
+const GROUP: &str = "group";
+
+/// Whether two paths name one folder: alike once a trailing slash and `~` are put aside, or resolving to one place.
+fn same_folder(a: &str, b: &str) -> bool {
+    let plain = |p: &str| cockpit_connectors::script::expand_home(p.trim_end_matches('/'));
+    let (a, b) = (plain(a), plain(b));
+    a == b || matches!((std::fs::canonicalize(&a), std::fs::canonicalize(&b)), (Ok(x), Ok(y)) if x == y)
 }
 
 /// Words for an agent through its prompt queue's `tell`: sent now when it is ready and nothing waits ahead, else queued
@@ -1361,6 +1401,35 @@ mod tests {
         assert!(pick_agent(&view, &billing).is_none(), "an agent of another repo never gets it, whatever PR it was matched to");
         let same_name = json!({"repo": "api", "branch": "me/eng-500", "url": "https://github.com/acme/api/pull/10"});
         assert!(pick_agent(&view, &same_name).is_none(), "acme/api is not fork-owner/api, short names alike");
+    }
+
+    #[test]
+    fn the_agent_on_a_group_request_is_found_in_its_checkout_or_a_worktree_of_it_only() {
+        const MR: &str = "https://gitlab.example/acme/pms-backend/-/merge_requests/328";
+        const CHECKOUT_DIR: &str = "/work/acme/pms_backend";
+        const BRANCH: &str = "ACI-302-retry-faxes";
+        let view = json!({"agents": [
+            {"terminal": "app:t50", "repo": "pms_backend", CHECKOUT: "/work/other/pms_backend", "branch": BRANCH, "pr": {"url": MR}},
+            {"terminal": "app:t51", "repo": "pms_backend", CHECKOUT: CHECKOUT_DIR, "cwd": "/work/acme/pms_backend/.claude/worktrees/aci-302",
+             "branch": BRANCH, "pr": null},
+            {"terminal": "app:t52", "repo": "pms_backend", CHECKOUT: CHECKOUT_DIR, "branch": "ACI-303", "pr": {"url": MR}}]});
+        let mr = json!({"repo": "pms-backend", "number": 328, "url": MR, "branch": BRANCH, LOCAL_PATH: format!("{CHECKOUT_DIR}/")});
+        assert_eq!(pick_agent(&view, &mr).unwrap()["terminal"], "app:t52", "on its URL first, in its checkout");
+        let worktree = json!({"agents": [view["agents"][0], view["agents"][1]]});
+        assert_eq!(pick_agent(&worktree, &mr).unwrap()["terminal"], "app:t51", "else on its branch, a worktree of its checkout");
+        let elsewhere = json!({"agents": [view["agents"][0]]});
+        assert!(pick_agent(&elsewhere, &mr).is_none(), "an agent in another checkout never gets it, whatever MR it was matched to");
+        let mut github = mr.clone();
+        github["url"] = json!("https://github.com/acme/pms_backend/pull/328");
+        github["repo"] = json!("pms_backend");
+        assert_eq!(pick_agent(&worktree, &github).unwrap()["terminal"], "app:t50", "a GitHub PR is matched by its repo as before");
+        let same_repo = json!({"agents": [{"terminal": "app:t53", "repo": "pms-backend", "branch": BRANCH, "pr": null}]});
+        let unplaced = json!({"repo": "pms-backend", "number": 328, "url": MR, "branch": BRANCH});
+        assert!(pick_agent(&same_repo, &unplaced).is_none(), "an MR with no checkout is nobody's by repo name");
+        let grouped = json!({"repo": "pms-backend", "branch": BRANCH, GROUP: "acme"});
+        assert!(pick_agent(&same_repo, &grouped).is_none(), "nor a group's request without a URL");
+        let branch_only = json!({"repo": "pms-backend", "branch": BRANCH});
+        assert_eq!(pick_agent(&same_repo, &branch_only).unwrap()["terminal"], "app:t53", "a GitHub branch with no PR still is");
     }
 
     #[test]

@@ -32,6 +32,8 @@ use crate::term::{self, Live};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Git {
     pub repo: String,
+    /// The folder of the main checkout, a worktree's included: where its git common dir lives.
+    pub checkout: String,
     pub branch: Option<String>,
     pub files: u64,
     pub add: u64,
@@ -257,8 +259,9 @@ fn git_of(cwd: &str) -> Option<Git> {
     let status = git(&["status", "--porcelain=v2", "--branch"])?;
     let common = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"]).unwrap_or_default();
     let common = common.trim().trim_end_matches('/');
-    let repo = common.strip_suffix("/.git").unwrap_or(common).rsplit('/').next().unwrap_or_default().trim_end_matches(".git").to_string();
-    let mut g = Git { repo, ..Default::default() };
+    let checkout = common.strip_suffix("/.git").unwrap_or(common);
+    let repo = checkout.rsplit('/').next().unwrap_or_default().trim_end_matches(".git").to_string();
+    let mut g = Git { repo, checkout: checkout.to_string(), ..Default::default() };
     for line in status.lines() {
         if let Some(b) = line.strip_prefix("# branch.head ") {
             g.branch = (b != "(detached)").then(|| b.to_string());
@@ -1004,7 +1007,7 @@ fn terminal_row(a: &Agent, s: &Snap, st: &State, cx: &Context) -> Value {
         "since": entry.since, "waiting_since": if l.status == "blocked" { json!(entry.since) } else { Value::Null },
         "question": question, "waits": waits, "said": a.said, "background": l.background,
         "identity": if blocked { a.question.as_ref().map_or(json!("terminal"), |q| json!(q.identity())) } else { Value::Null }, "recap": recap, "stage": stage,
-        "repo": repo, "branch": branch, "cwd": l.cwd, "ticket": ticket, "pr": pr, "ci": ci, "changes": changes,
+        "repo": repo, "checkout": git.as_ref().map(|g| &g.checkout).filter(|c| !c.is_empty()), "branch": branch, "cwd": l.cwd, "ticket": ticket, "pr": pr, "ci": ci, "changes": changes,
         // What the session cost so far as cockpit estimates it everywhere, never the figure the agent reports.
         "context": f["context"].as_f64().or(l.context),
         "cost": session.as_deref().and_then(cockpit_core::usage::session_estimate).or(mock["cost"].as_f64()),
@@ -1253,6 +1256,7 @@ pub fn driven_row(s: &Value, git: Option<&Git>, inbox: &Value, ci: &Value, patte
         "interrupt": interrupt_of(s["agent"].as_str().unwrap_or_default()),
         "question": question, "waits": Value::Null,
         "said": "", "recap": recap, "paused": s["paused"], "cwd": cwd, "branch": branch, "repo": repo,
+        "checkout": git.map(|g| &g.checkout).filter(|c| !c.is_empty()),
         "ticket": ticket, "pr": pr, "ci": ci, "changes": changes,
         "cost": s["session"].as_str().and_then(cockpit_core::usage::session_estimate), "session": s["session"].clone(), "seen": true,
         // A session cockpit drives runs on the hub's own account.

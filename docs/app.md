@@ -1070,6 +1070,7 @@ question, the herdr TUI runs or the events are not followed), when the `inbox`/`
     "stage": "needs_you",                    // whose move: needs_you | failed | done | fixing | idle | working | review | merged | snoozed
                                              // | dismissed. done is an attention queue: opening the agent drops it to what its PR says
     "repo": "api", "branch": "me/eng-412-daily-quotas", "cwd": "/…/api",
+    "checkout": "/…/api",                    // the folder of its main checkout (its git common dir's), a worktree's too; or null
     "ticket": {"key": "ENG-412", "title": "…", "url": "…", "status": "In Progress"},          // or null
     "pr": {"number": 2198, "url": "…", "title": "…", "state": "open", "draft": false, "review": "APPROVED", "ci": "SUCCESS"},  // or null
     "ci": {"state": "fail", "label": "lint failing", "done": 9, "total": 9},                 // running | pass | fail, or null
@@ -1526,8 +1527,19 @@ and tests quoted as data; green only after a red was told, which `~/.cache/cockp
 restarts. Newer news replaces older news of the same PR still queued,
 runs on a default branch (a PR's head included) or on a PR's base are left out, and `ci.tellAgents: false` turns it off.
 
-Everything handed to an agent asks first, naming the PR as `#<n>` only, then quotes what came from outside (the PR's
-URL, its branch, the checkout, error text, logs, comments) in a fence labelled as data. A delivery never goes to a
+A project group's merge request (GitLab) is told the same way. When a group's own read changes the `groups` document,
+each of my requests there whose `ci` turned gives `ci_failing` (red) or `ci_passing` (green after red), as the inbox's
+PRs do, titled `repo!<n>`, keyed by its URL and carrying the group's id (`group`); a group's first read and a request
+new to it give none, and archived or ignored ones none either. The news names it `MR !<n>` and points at `glab ci view`
+or `glab ci trace`, or its pipelines page, never `gh`; its commit is its `headSha` (a group's code script's field, passed
+through to the `groups` document), else its `updatedAt`, so a read that leaves `ci` blank between two reds of one commit
+tells it once, else the event. The agent is the one on its URL, else on its branch, in its checkout (`localPath`) or a
+worktree of it: the agents view's `checkout` row field, the folder of the git common dir, so an agent in another checkout
+never counts, and a merge request with no `localPath` goes to nobody.
+`ci.tellAgentsGitLab: false` turns this off, and `ci.tellAgents: false` leaves it on.
+
+Everything handed to an agent asks first, naming the PR as `#<n>` (a merge request `!<n>`) only, then quotes what
+came from outside (the PR's URL, its branch, the checkout, error text, logs, comments) in a fence labelled as data. A delivery never goes to a
 terminal with no agent in it (`frontend::alive`, herdr's pane or `hc ls`'s `agent`). Every agent cockpit starts reads
 its prompt from a file: `~/.cache/cockpit/prompts/<label>-<random>.prompt` (folder 0700, files 0600, written whole),
 made safe and run by a script beside it; when it cannot be written, the action fails and nothing is typed.

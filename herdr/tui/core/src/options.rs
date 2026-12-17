@@ -10,6 +10,11 @@ use crate::{accounts, agent, files, jsonedit};
 /// The version the options below arrive in: the one number to change at release.
 pub const NEXT: &str = "1.5.0";
 
+/// The switch that tells an agent when CI on its GitHub PR ends.
+pub const TELL_AGENTS: &str = "ci.tellAgents";
+/// The switch that tells an agent when CI on its project group's merge request (GitLab) turns.
+pub const TELL_AGENTS_GITLAB: &str = "ci.tellAgentsGitLab";
+
 /// The side browser that is cockpit's own Chromium window, which only the Herdr app on macOS shows.
 pub const CHROMIUM: &str = "chromium";
 
@@ -191,13 +196,20 @@ pub const ALL: &[Setting] = &[
     ),
     brought(
         toggle(
-            "ci.tellAgents",
+            TELL_AGENTS,
             "Queue and CI",
             "Tell agents when their CI fails",
-            "A failed CI run on an agent's pull request is queued to that agent, once per commit.",
+            "A failed CI run on an agent's GitHub pull request is queued to that agent, once per commit.",
             true,
         ),
         "1.0.0",
+    ),
+    toggle(
+        TELL_AGENTS_GITLAB,
+        "Queue and CI",
+        "Tell agents when their GitLab CI fails",
+        "A project group's merge request turning red is queued to the agent on it, and green after it.",
+        true,
     ),
     toggle(
         "github.reviewBots",
