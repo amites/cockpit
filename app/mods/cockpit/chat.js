@@ -98,6 +98,8 @@ export function chatContext({ front = true, holds = true, hints = false, questio
   if ((front && (hints || closes || next || dialog)) || confirm) flags.push(OWN_KEYS.escape);
   // The arrows move through what the terminal shows, while it shows a dialog or completes a command.
   if (front && !confirm && dialog) flags.push(...DIALOG_KEYS.map((key) => OWN_KEYS[key]));
+  // Up and Down move through the box's own hints.
+  else if (front && !confirm && hints) flags.push(OWN_KEYS.up, OWN_KEYS.down);
   // ⏎ is the chat's while it holds the box: it completes a hint, else sends, and ⇧⏎ stays the box's new line.
   if (front && !confirm) flags.push(OWN_KEYS.enter);
   // Next steps take 1, 2, 3 and 0 only while they show, which is with the box empty: typed digits stay digits.
@@ -278,14 +280,33 @@ export function workedFor(secs, done) {
  * What the box offers under what has been typed: the agent's own slash commands after a "/", the folder's files
  * after an "@". Both are the real thing — the agent publishes its commands, the folder is read with git.
  */
+/** How many hints the box shows at once under what is typed; the rest scroll into view with ↑ and ↓. */
+export const HINTS_SHOWN = 8;
+/** The most hints kept for what is typed: past this, typing more letters is quicker than scrolling. */
+const HINTS_KEPT = 60;
+
+/** The first hint row drawn so that row `selected` of `count` shows among `HINTS_SHOWN`. */
+export function hintWindow(selected, count) {
+  return Math.max(0, Math.min(selected - HINTS_SHOWN + 1, count - HINTS_SHOWN));
+}
+
+/** A command found by an alias says which: "(reset) " before its description. */
+function aliasNote(c, want) {
+  const hit = String(c.name ?? "").toLowerCase().startsWith(want) ? null : (c.aliases ?? []).find((a) => String(a).toLowerCase().startsWith(want));
+  return hit ? `(${hit}) ` : "";
+}
+
 export function hintsFor(typed, { commands, files } = {}) {
   const text = String(typed ?? "");
   if (text.startsWith("/") && !text.includes(" ")) {
     const want = text.slice(1).toLowerCase();
-    const items = (commands ?? [])
-      .filter((c) => String(c.name ?? "").toLowerCase().startsWith(want))
-      .slice(0, 8)
-      .map((c) => ({ label: `/${c.name}`, hint: c.description ?? "", put: `/${c.name} ` }));
+    const starts = (name) => String(name ?? "").toLowerCase().startsWith(want);
+    // Its own name first, then one an alias of it matches (`/reset` finds /clear), as the agent's own menu does.
+    const named = (commands ?? []).filter((c) => starts(c.name));
+    const aliased = (commands ?? []).filter((c) => !starts(c.name) && (c.aliases ?? []).some(starts));
+    const items = [...named, ...aliased]
+      .slice(0, HINTS_KEPT)
+      .map((c) => ({ label: `/${c.name}`, hint: aliasNote(c, want) + (c.description ?? ""), put: `/${c.name} ` }));
     return { kind: "command", items };
   }
   const at = /(?:^|\s)@([^\s]*)$/.exec(text);
@@ -294,7 +315,7 @@ export function hintsFor(typed, { commands, files } = {}) {
   const before = text.slice(0, at.index + at[0].length - at[1].length - 1);
   const items = (files ?? [])
     .filter((f) => f.toLowerCase().includes(want))
-    .slice(0, 8)
+    .slice(0, HINTS_KEPT)
     .map((f) => ({ label: f.split("/").pop(), hint: f, put: `${before}@${f} ` }));
   return { kind: "file", items };
 }
@@ -379,10 +400,7 @@ export default class Chat {
     this.boxFocused = false;
     // When each of the chat's own keys last went down, until it is released: an action does not say it is held.
     this.down = new Map();
-    // The keymap is the app's: binding again after a reload or another layout only repeats the same entries.
-    try {
-      cx.bind_keys(chatBindings());
-    } catch {}
+    this.bindKeys(cx);
     // The chat was put on its agent, or the box focused, by a window command: digits answer nothing until the person
     // presses another key or clicks in the chat.
     this.pointed = false;
@@ -448,6 +466,8 @@ export default class Chat {
     // A Herdr older than its multi-line box gets the one-line box rather than no chat at all; `chat.markdownBox`
     // makes it Herdr's Editor coloring Markdown (chatbox.js).
     this.input = new ChatBox({ markdown: markdownBox() });
+    // The box's widget binds its own keys when it is first made: the chat's come after them, so they win the tie.
+    this.bindKeys(cx);
     this.multiLine = this.input.multiLine;
     // The box says "submit" for ⏎ and ⇧⏎ alike, after its new line: ⏎ sends (the new line it put in taken out), ⇧⏎
     // keeps the new line. The chat's own ⏎ binding sends first where it holds the keys; what is left then is nothing.
@@ -477,7 +497,7 @@ export default class Chat {
         this.asked(cx);
         this.keepBox();
         // The setting or the theme changed: the box is made again with its text and cursor.
-        if (this.input.sync?.(markdownBox())) cx.notify();
+        if (this.input.sync?.(markdownBox())) (this.bindKeys(cx), cx.notify());
         // With no agent to read, the box is Start work: what it holds is planned on this clock.
         if (this.value && !this.row() && !this.session()) this.starter.sync(this.input.value(), cx);
         this.keepDrafts();
@@ -1214,8 +1234,16 @@ export default class Chat {
     }
     if (key === "escape") return this.escape(hints, cx);
     if (this.confirm) return false;
+    if ((key === "up" || key === "down") && hints.length > 0) {
+      const at = found.selected ?? 0;
+      this.hintAt = (at + (key === "down" ? 1 : hints.length - 1)) % hints.length;
+      return true;
+    }
+    // ⏎ on a command typed out in full sends it, as the agent's own box does; Tab still completes.
+    const whole = key === "enter" && found.kind === "command" && hints[found.selected ?? 0].put.trim().toLowerCase() === this.input.value().trim().toLowerCase();
+    if (whole) return false;
     if ((key === "tab" || key === "enter") && hints.length > 0) {
-      this.complete(hints[0].put, cx);
+      this.complete(hints[found.selected ?? 0].put, cx);
       return true;
     }
     if (key === "end" && (!this.boxFocused || !this.input.value().trim())) {
@@ -1435,9 +1463,24 @@ export default class Chat {
       const items = (menu.items ?? []).map((m) => ({ label: m.label, hint: m.hint ?? "", put: null }));
       return { kind: "mirror", items, selected: Math.min(Math.max(0, Number(menu.selected) || 0), Math.max(0, items.length - 1)) };
     }
-    const out = hintsFor(typed, { commands: live?.commands, files: this.fileList });
+    // A terminal agent's own menu not read (yet): the commands the hub lists for its agent, built in and on disk.
+    const out = hintsFor(typed, { commands: live ? live.commands : this.value?.session?.commands, files: this.fileList });
+    // The row Up and Down picked, for as long as the same words are typed.
+    if (this.hintFor !== typed) ((this.hintFor = typed), (this.hintAt = 0));
+    out.selected = Math.min(this.hintAt ?? 0, Math.max(0, out.items.length - 1));
     if (out.kind === "file") this.wantFiles = true;
     return out;
+  }
+
+  /**
+   * Installs the chat's keys. GPUI gives a key whose bindings tie (the chat's `… > Input` and the box's own `Input`)
+   * to the one bound last, and the box's widget binds its keys (↑ and ↓ among them) when it is first made: so the chat
+   * binds again after it makes or remakes its box. The keymap is the app's; binding again repeats the same entries.
+   */
+  bindKeys(cx) {
+    try {
+      cx.bind_keys(chatBindings());
+    } catch {}
   }
 
   /** Puts `text` in the box from here rather than from the keyboard: the list edits read the next change against it. */
@@ -3174,6 +3217,8 @@ export default class Chat {
     const dialog = this.dialog();
     // Not over the hints: a "/" typed is the box's own.
     const offer = hints.items.length || dialog ? null : this.nextOffer();
+    // The first hint row drawn: the rows scroll so the one picked shows.
+    const top = hintWindow(hints.selected ?? 0, hints.items.length);
     const mode = modeOf(this.picksOf(), live?.mode) ?? modeOf(this.picksOf(), "default") ?? UNKNOWN_MODE(live?.mode);
     // Its cost is cockpit's estimate from the transcript, as everywhere, not the figure the agent reports.
     const seat = { ...(live ? { cwd: live.cwd } : (this.value?.session ?? {})), cost: row?.cost };
@@ -3252,8 +3297,9 @@ export default class Chat {
             .border_color(k.border)
             .shadow_sm()
             .children(
-              hints.items.map((c, i) =>
-                h_flex()
+              hints.items.slice(top, top + HINTS_SHOWN).map((c, at) => {
+                const i = top + at;
+                return h_flex()
                   .id(`chat-hint-${i}`)
                   .h(28)
                   .px(8)
@@ -3266,8 +3312,11 @@ export default class Chat {
                   .hover((s) => s.bg(k.accent))
                   .on_click((_e, cx) => (hints.kind === "mirror" ? this.menuPick(i, hints.selected ?? 0, cx) : this.complete(c.put, cx)))
                   .child(div().flex_none().font_medium().text_color(k.foreground).child(c.label))
-                  .child(div().flex_1().min_w(0).truncate().text_size(TEXT.xs).text_color(k.dim).child(c.hint)),
-              ),
+                  .child(div().flex_1().min_w(0).truncate().text_size(TEXT.xs).text_color(k.dim).child(c.hint));
+              }),
+            )
+            .when(hints.items.length > HINTS_SHOWN, (e) =>
+              e.child(div().px(8).pt(2).text_size(TEXT.xs).text_color(k.dim).child(`${(hints.selected ?? 0) + 1} of ${hints.items.length} · ↑ ↓ for more`)),
             ),
         ),
       )
