@@ -118,6 +118,23 @@ const HELD_MS = 1000;
 /** How long a model, an effort level or fast mode typed into a terminal shows before its transcript says so. */
 const ASKED_MS = 10 * 60_000;
 
+/** What the Remote Control button says. */
+const REMOTE_COPY = Object.freeze({
+  on: "Remote Control is on: this session is reachable from claude.ai/code and the Claude app",
+  off: "Remote Control is off",
+  connect: "connect it",
+  disconnect: "disconnect it",
+});
+
+/** The pick chips with the Remote Control button after the effort chip, else before the speed chip, else last. */
+function withRemote(chips, picks, remote) {
+  if (!remote) return chips;
+  const effort = picks.findIndex((c) => c.setting === "effort");
+  const fast = picks.findIndex((c) => c.setting === "fast");
+  const at = effort >= 0 ? effort + 1 : fast >= 0 ? fast : chips.length;
+  return [...chips.slice(0, at), remote, ...chips.slice(at)];
+}
+
 
 /** The most of a conversation's latest messages the hub's chat view sends, however many are asked for. */
 /** The chat view's fields that move while a turn runs, and the ones that move only with the transcript. */
@@ -1832,7 +1849,7 @@ export default class Chat {
     const asked = row?.terminal ? this.typedPicks.get(row.terminal) : null;
     if (!asked || Date.now() - asked.at > ASKED_MS) return {};
     const shown = (s) => asked[s] === ran?.[s] || (s === "model" && modelName(ran?.model).toLowerCase().startsWith(String(asked.model).toLowerCase()));
-    return Object.fromEntries(["model", "effort", "fast"].filter((s) => s in asked && !shown(s)).map((s) => [s, asked[s]]));
+    return Object.fromEntries(["model", "effort", "fast", "remote"].filter((s) => s in asked && !shown(s)).map((s) => [s, asked[s]]));
   }
 
   /** A pick chip: a menu where the agent takes a change now, else its value with the reason in its tooltip. */
@@ -1854,6 +1871,52 @@ export default class Chat {
       .tooltip(c.tooltip)
       .when(Boolean(c.icon), (e) => e.child(Icon(c.icon, { size: 14, color: k.dim })))
       .child(div().child(c.label));
+  }
+
+  /**
+   * Remote Control for a terminal agent that has it, as a small button: lit while the session is connected, dimmed
+   * while it is not, and a click connects or disconnects it in its terminal once it rests. Null where its agent has no
+   * Remote Control or its state is not known.
+   */
+  remoteChip(row, k) {
+    const ran = this.value?.session ?? {};
+    if (this.session() || !row?.terminal) return null;
+    const asked = this.askedFor(row, ran).remote;
+    const on = typeof asked === "boolean" ? asked : ran.remote;
+    if (typeof on !== "boolean") return null;
+    const can = Boolean(ran.switch?.remote);
+    const resting = ["idle", "done", "failed"].includes(row.status);
+    const name = row.picks?.agent || "The agent";
+    const state = on ? REMOTE_COPY.on : REMOTE_COPY.off;
+    const tip = !can ? state : !resting ? `${state} — ${name} is working: change it once it rests` : `${state} — click to ${on ? REMOTE_COPY.disconnect : REMOTE_COPY.connect}`;
+    const click = can && resting;
+    return div()
+      .id("chat-remote")
+      .size(26)
+      .flex_none()
+      .flex()
+      .items_center()
+      .justify_center()
+      .rounded(RADIUS.md)
+      .tooltip(tip)
+      .when(click, (e) => e.cursor_pointer().hover((s) => s.bg(k.accent)).on_click((_e, cx) => this.toggleRemote(row.terminal, !on, cx)))
+      .child(Icon(on ? "smartphone" : "smartphone-off", { size: 14, color: on ? k.foreground : k.dim }));
+  }
+
+  /** Connects the terminal agent to Remote Control (`on`), or disconnects it; the chip shows the change until its registry does. */
+  toggleRemote(terminal, on, cx) {
+    cx.spawn(async (cx) => {
+      let r;
+      try {
+        r = await hub.act("agents", "remote_control", [{ terminal, on }]);
+      } catch (e) {
+        r = { error: String(e?.message ?? e) };
+      }
+      const said = typeof r === "string" ? r : String(r?.ok ?? r?.result ?? "");
+      if (r?.error) notify({ title: "Its terminal did not take it", body: String(r.error).replace(/^[a-z_]+: /, ""), level: "warning", timeout: 5000 });
+      else if (on || said === "disconnected") this.typedPicks.set(terminal, { ...(this.typedPicks.get(terminal) ?? {}), remote: on, at: Date.now() });
+      cx.notify();
+    });
   }
 
   /** One of the session's own actions, on the session the chat is showing. */
@@ -3506,7 +3569,7 @@ export default class Chat {
                 ),
               )
               .child(div().flex_1().min_w(0))
-              .children(picks.map((c) => this.pickChip(c, k)))
+              .children(withRemote(picks.map((c) => this.pickChip(c, k)), picks, this.remoteChip(row, k)))
               .when(stoppable, (e) => e.child(bare("chat-stop", "square", `Stop this turn  ${keyText("escape")}`, (_e, cx) => this.stop(cx))))
               .child(
                 div()

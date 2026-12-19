@@ -2115,6 +2115,43 @@ fn toggle_focus(handle: &str) -> Result<String, String> {
     done.map(|()| format!("typed {line}"))
 }
 
+/// The row of the dialog `/remote-control` opens in a connected Claude Code session that disconnects it (2.1.345).
+const REMOTE_OFF: &str = "Disconnect";
+
+/// Connects an agent to Remote Control, or disconnects it, in its own terminal (Claude Code's `/remote-control`), once
+/// it rests. Connected, the command opens a dialog: its Disconnect row is picked when the dialog reads as a list, else
+/// the dialog is left up for the person, which the chat shows.
+fn toggle_remote(handle: &str, arg: &Value) -> Result<String, String> {
+    let on = arg["on"].as_bool().ok_or("connect or disconnect? pass {on: true|false}")?;
+    let (a, agent) = terminal_agent(handle)?;
+    let line = agent.remote.clone().ok_or_else(|| format!("{} has no Remote Control", agent.name))?;
+    if !matches!(a.live.status.as_str(), "idle" | "done" | "failed") {
+        return Err(format!("{} is {}: change it once it rests", agent.name, if a.live.status == "blocked" { "waiting on a question" } else { "working" }));
+    }
+    let done = cockpit_core::deliver::deliver(handle, &line);
+    log_delivery(handle, &json!({"text": line, "source": "remote"}), &done);
+    done?;
+    if on {
+        return Ok(format!("typed {line}"));
+    }
+    let shapes = prompt::Shapes::of(&a.live.agent);
+    let dialog = (0..30).find_map(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        term::screen(handle, 0)
+            .and_then(|s| crate::dialog::read(&s, &shapes))
+            .filter(|d| d.kind == crate::dialog::Kind::Select && d.options.iter().any(|o| o.label.starts_with(REMOTE_OFF)))
+    });
+    let Some(dialog) = dialog else { return Ok(format!("typed {line}: pick Disconnect in the dialog it opened")) };
+    let from = dialog.options.iter().position(|o| o.selected).unwrap_or(0);
+    let to = dialog.options.iter().position(|o| o.label.starts_with(REMOTE_OFF)).unwrap_or(from);
+    let mut keys: Vec<String> = std::iter::repeat_n(if to > from { "down" } else { "up" }, from.abs_diff(to)).map(str::to_string).collect();
+    keys.push("enter".into());
+    let lock = answering(handle);
+    let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
+    term::keys(handle, &keys)?;
+    Ok("disconnected".into())
+}
+
 /// What an agent's tools asking to dismiss a card are told.
 pub(crate) const DISMISSED_BY_A_PERSON: &str = "a card is dismissed by a person, not by an agent's tools";
 
@@ -2201,7 +2238,7 @@ pub fn act(action: &str, args: &[Value]) -> Option<Result<String, String>> {
     let arg = args.first().cloned().unwrap_or(Value::Null);
     let handle = arg["terminal"].as_str().or(arg.as_str()).unwrap_or_default().to_string();
     let known =
-        ["answer", "deliver", "recap", "snooze", "seen", "dismiss", "fork", "focus", "interrupt", "refresh", "pick", "mode", "focus_mode", "keys", "type"];
+        ["answer", "deliver", "recap", "snooze", "seen", "dismiss", "fork", "focus", "interrupt", "refresh", "pick", "mode", "focus_mode", "remote_control", "keys", "type"];
     if !known.contains(&action) {
         return None;
     }
@@ -2220,6 +2257,8 @@ pub fn act(action: &str, args: &[Value]) -> Option<Result<String, String>> {
             by_a_person("fast mode is turned on by a person, not by an agent's tools").and_then(|()| may_touch(&handle))
         }
         "pick" | "focus_mode" => may_touch(&handle),
+        // Remote Control lets the session be driven from another device: a person connects it.
+        "remote_control" => by_a_person("Remote Control is turned on or off by a person, not by an agent's tools").and_then(|()| may_touch(&handle)),
         // Keys and typing reach an agent's own box and dialogs: a person's hand, on their own agent.
         "keys" => by_a_person("keys are pressed in an agent's terminal by a person, not by an agent's tools").and_then(|()| may_touch(&handle)),
         "type" => by_a_person("an agent's box is typed into by a person, not by an agent's tools").and_then(|()| may_touch(&handle)),
@@ -2231,7 +2270,7 @@ pub fn act(action: &str, args: &[Value]) -> Option<Result<String, String>> {
         return Some(Err(why));
     }
     // An answer, words or a setting reaching the terminal end what cockpit was typing into its box.
-    if matches!(action, "answer" | "deliver" | "pick" | "mode" | "focus_mode" | "interrupt") {
+    if matches!(action, "answer" | "deliver" | "pick" | "mode" | "focus_mode" | "remote_control" | "interrupt") {
         unmirror(&handle);
     }
     let done = match action {
@@ -2277,6 +2316,7 @@ pub fn act(action: &str, args: &[Value]) -> Option<Result<String, String>> {
         "pick" => pick(&handle, &arg),
         "mode" => set_mode(&handle, &arg),
         "focus_mode" => toggle_focus(&handle),
+        "remote_control" => toggle_remote(&handle, &arg),
         "keys" => {
             let done = press(&handle, &arg);
             log_delivery(

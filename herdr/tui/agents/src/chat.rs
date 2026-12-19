@@ -171,7 +171,7 @@ pub fn dirs() -> Vec<PathBuf> {
     Vec::new()
 }
 
-/// One agent's conversation: `{agent, session: {id, cwd, branch, model, effort, fast, mode, focus, switch, repos, task, detail,
+/// One agent's conversation: `{agent, session: {id, cwd, branch, model, effort, fast, mode, focus, remote, switch, repos, task, detail,
 /// dialog, menu, input, context, cost}, messages, cursor, question, more, next, tasks}`, for the agent `terminal` names (a
 /// handle, an address or a driven session's key); empty when it names none the agents view lists. `limit` is how many
 /// messages to send, `WINDOW` by default, the latest or those before message `before`; `agent` is the agents view's row,
@@ -230,7 +230,10 @@ pub fn view(args: &Value, doc: &dyn Fn(&str) -> Value) -> Value {
     let switch = json!({
         "mode": terminal && known.as_ref().is_some_and(|a| a.cycle.is_some()),
         "focus": terminal && known.as_ref().is_some_and(|a| a.focus.is_some()),
+        "remote": terminal && known.as_ref().is_some_and(|a| a.remote.is_some()),
     });
+    // Whether it is connected to Remote Control, where its agent has it and says so: Claude Code in its registry.
+    let remote = (terminal && known.as_ref().is_some_and(|a| a.remote.is_some() && a.id == "claude")).then(|| cockpit_core::resume::claude_remote(session)).flatten();
     json!({
         "agent": row,
         "session": {
@@ -240,6 +243,7 @@ pub fn view(args: &Value, doc: &dyn Fn(&str) -> Value) -> Value {
             "fast": ran.speed.map(|s| Value::from(s == "fast")).unwrap_or(Value::Null),
             "mode": shown.mode.or(ran.mode).map(Value::from).unwrap_or(Value::Null),
             "focus": ran.focus.map(Value::from).unwrap_or(Value::Null),
+            "remote": remote.map(Value::from).unwrap_or(Value::Null),
             "repos": repos(cwd, &messages),
             "switch": switch,
             "task": shown.task.filter(|_| working).map(Value::from).unwrap_or(Value::Null),
@@ -281,7 +285,7 @@ fn subagent_view(row: Value, child: Option<(Transcripts, Task)>, id: &str, windo
             "model": ran.model.map(Value::from).unwrap_or(Value::Null),
             "effort": ran.effort.map(Value::from).unwrap_or(Value::Null),
             "fast": ran.speed.map(|s| Value::from(s == "fast")).unwrap_or(Value::Null),
-            "mode": Value::Null, "focus": Value::Null, "repos": [], "switch": {"mode": false, "focus": false},
+            "mode": Value::Null, "focus": Value::Null, "remote": Value::Null, "repos": [], "switch": {"mode": false, "focus": false, "remote": false},
             "task": Value::Null, "detail": Value::Null, "dialog": Value::Null, "menu": Value::Null, "input": Value::Null,
             "context": usage.context_percent(), "cost": usage.cost,
             "subagent": subagent,
