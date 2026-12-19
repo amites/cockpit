@@ -398,10 +398,7 @@ export default class Chat {
     this.boxFocused = false;
     // When each of the chat's own keys last went down, until it is released: an action does not say it is held.
     this.down = new Map();
-    // The keymap is the app's: binding again after a reload or another layout only repeats the same entries.
-    try {
-      cx.bind_keys(chatBindings());
-    } catch {}
+    this.bindKeys(cx);
     // The chat was put on its agent, or the box focused, by a window command: digits answer nothing until the person
     // presses another key or clicks in the chat.
     this.pointed = false;
@@ -465,6 +462,8 @@ export default class Chat {
     // A Herdr older than its multi-line box gets the one-line box rather than no chat at all; `chat.markdownBox`
     // makes it Herdr's Editor coloring Markdown (chatbox.js).
     this.input = new ChatBox({ markdown: markdownBox() });
+    // The box's widget binds its own keys when it is first made: the chat's come after them, so they win the tie.
+    this.bindKeys(cx);
     this.multiLine = this.input.multiLine;
     // The box says "submit" for ⏎ and ⇧⏎ alike, after its new line: ⏎ sends (the new line it put in taken out), ⇧⏎
     // keeps the new line. The chat's own ⏎ binding sends first where it holds the keys; what is left then is nothing.
@@ -494,7 +493,7 @@ export default class Chat {
         this.asked(cx);
         this.keepBox();
         // The setting or the theme changed: the box is made again with its text and cursor.
-        if (this.input.sync?.(markdownBox())) cx.notify();
+        if (this.input.sync?.(markdownBox())) (this.bindKeys(cx), cx.notify());
         // With no agent to read, the box is Start work: what it holds is planned on this clock.
         if (this.value && !this.row() && !this.session()) this.starter.sync(this.input.value(), cx);
         await hub.sleep(cx, 400);
@@ -1455,6 +1454,17 @@ export default class Chat {
     out.selected = Math.min(this.hintAt ?? 0, Math.max(0, out.items.length - 1));
     if (out.kind === "file") this.wantFiles = true;
     return out;
+  }
+
+  /**
+   * Installs the chat's keys. GPUI gives a key whose bindings tie (the chat's `… > Input` and the box's own `Input`)
+   * to the one bound last, and the box's widget binds its keys (↑ and ↓ among them) when it is first made: so the chat
+   * binds again after it makes or remakes its box. The keymap is the app's; binding again repeats the same entries.
+   */
+  bindKeys(cx) {
+    try {
+      cx.bind_keys(chatBindings());
+    } catch {}
   }
 
   /** Puts `text` in the box from here rather than from the keyboard: the list edits read the next change against it. */
