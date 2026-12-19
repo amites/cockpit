@@ -22,6 +22,7 @@ import { childTerminals } from "./fleet.js";
 import { followInReview } from "./review.js";
 import { showWhere, markdownBox } from "./projects.js";
 import { ChatBox } from "./chatbox.js";
+import { draftsSnapshot, loadDrafts, saveDrafts } from "./chat-drafts.js";
 import { windowsWords, forAccount } from "./usage.js";
 import { Started } from "./doctor.js";
 import { ChatStart } from "./chatstart.js";
@@ -426,8 +427,10 @@ export default class Chat {
     this.pasteNote = null;
     // The copies drawn of image files, by path: null while copying, {rel, w, h}, or false when the image is gone.
     this.thumbs = new Map();
-    // What was typed for each subject, kept when another one comes in front: {text, files}.
-    this.drafts = new Map();
+    // What was typed for each subject, kept when another one comes in front: {text, files}. They live in the mod's
+    // localStorage too (chat-drafts.js), so a reload of the mod or a restart of the app gives the words back.
+    this.drafts = loadDrafts(globalThis.localStorage);
+    this.draftsKept = null;
     // Each subject's last send, {state: "sending" | "failed" | "unconfirmed" | "queued", why?, note?}, and the queued
     // prompt its box is editing, {id, draft}: a send that comes back lands on the subject it went to.
     this.sends = new Map();
@@ -476,10 +479,21 @@ export default class Chat {
         if (this.input.sync?.(markdownBox())) cx.notify();
         // With no agent to read, the box is Start work: what it holds is planned on this clock.
         if (this.value && !this.row() && !this.session()) this.starter.sync(this.input.value(), cx);
+        this.keepDrafts();
         await hub.sleep(cx, 400);
       }
     });
     this.watch(this.wanted(), cx);
+  }
+
+  /**
+   * Saves what each box holds to the mod's localStorage, the subject in front's as typed now, when it changed. On this
+   * clock only, never from the box's own events: `watch` fills the box before it names the new subject.
+   */
+  keepDrafts() {
+    const edit = this.edits?.get(this.target);
+    const current = { subject: this.target, draft: edit ? edit.draft : { text: this.input.value(), files: this.files } };
+    this.draftsKept = saveDrafts(globalThis.localStorage, draftsSnapshot(this.drafts, current), this.draftsKept);
   }
 
   /** The box takes the keyboard back from the browser the side panel shows beside the agent: the chat keeps it. */

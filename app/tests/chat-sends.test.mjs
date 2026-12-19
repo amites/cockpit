@@ -6,14 +6,14 @@ import { test } from "node:test";
 
 const MODS = new URL("../mods/cockpit/", import.meta.url);
 
-async function subjectFixture({ focusedOn = "t41" } = {}) {
+async function subjectFixture({ focusedOn = "t41", storage = undefined } = {}) {
   const calls = [], acts = [];
   const shared = { layout: "cockpit-chat" };
   // Herdr's focus as it is with an agent in front: its pane's terminal, its tab, and the agent its blocks would show.
   const focus = focusedOn ? { agent: focusedOn, terminal: focusedOn, tab: `tab-${focusedOn}` } : {};
   // Each hub act waits until the test answers it.
   const waiting = [];
-  const context = createContext({ console });
+  const context = createContext({ console, ...(storage ? { localStorage: storage } : {}) });
   const imports = {
     herdr: {
       focused: () => focus,
@@ -195,4 +195,42 @@ test("an answer from the box that lands after the reader left for B leaves nothi
   row = { terminal: "app:t41", status: "working", question: null };
   f.chat.watch("t41", f.cx);
   assert.equal(f.chat.input.value(), "", "back on A, the answer that went is not offered again");
+});
+
+test("what was typed in the box comes back after the mod reloads, for the agent in front and the others", async () => {
+  const { loadDrafts } = await import("../mods/cockpit/chat-drafts.js");
+  const items = new Map();
+  const storage = { getItem: (k) => items.get(k) ?? null, setItem: (k, v) => items.set(k, String(v)) };
+  const before = await subjectFixture({ storage });
+  before.chat.drafts = loadDrafts(storage);
+  before.chat.open("t42", before.cx);
+  before.type("A thought for the other agent");
+  before.chat.open("t41", before.cx);
+  before.type("Half a prompt, then a toast");
+  before.chat.keepDrafts();
+
+  // The reload: a new copy of the chat, its box empty, reading what the last one kept.
+  const after = await subjectFixture({ storage });
+  after.chat.drafts = loadDrafts(storage);
+  after.chat.open("t41", after.cx);
+  assert.equal(after.chat.input.value(), "Half a prompt, then a toast", "the agent in front gets its words back");
+  after.chat.open("t42", after.cx);
+  assert.equal(after.chat.input.value(), "A thought for the other agent", "another agent's draft is kept too");
+});
+
+test("a sent prompt is not given back after a reload", async () => {
+  const { loadDrafts } = await import("../mods/cockpit/chat-drafts.js");
+  const items = new Map();
+  const storage = { getItem: (k) => items.get(k) ?? null, setItem: (k, v) => items.set(k, String(v)) };
+  const f = await subjectFixture({ storage });
+  f.chat.drafts = loadDrafts(storage);
+  f.chat.open("t41", f.cx);
+  f.type("Ship it");
+  f.chat.keepDrafts();
+  f.chat.clearBox();
+  f.chat.keepDrafts();
+  const after = await subjectFixture({ storage });
+  after.chat.drafts = loadDrafts(storage);
+  after.chat.open("t41", after.cx);
+  assert.equal(after.chat.input.value(), "");
 });
