@@ -444,7 +444,12 @@ doing, and for the providers' own logos.
   read (`core/src/images.rs`) writes each once to `~/.cache/cockpit/images/`, named by a hash of its data, owner-only
   and at most 20 MB (files unread for a week go), and puts its path on its own line where the placeholder stood.
   The box holds several lines (⇧⏎ starts one, up
-  to eight show); ⏎ answers a question, else sends through `queue tell` (now when the agent is free, queued after the others while it works; a driven session
+  to eight show). In a Markdown list ⇧⏎ starts the next item at its level; on an empty item it lifts the item a level,
+  and at the top level it ends the list with a blank line under it, so the next words are not read as part of its last
+  item. ⇥ and ⇧⇥ (or spaces typed or deleted before the marker) nest an item under the one above it and lift it back,
+  indented where the parent's text starts as CommonMark nests (2 spaces under `- `, 3 under `1. `); a nested numbered
+  item starts at 1 or carries on the sub-list it joins, a lifted one its parent's numbering. Off a list line ⇧⇥ still
+  moves a driven session to its next mode; ⏎ answers a question, else sends through `queue tell` (now when the agent is free, queued after the others while it works; a driven session
   through `session deliver`); the words leave the box once the hub took them, refused they stay with "Not sent ·
   Retry". The queued prompts sit above the box (edit, move up, send now, take back), a paused queue says why with
   Resume, and Stop interrupts a turn (`session interrupt`, or `agents interrupt` for a terminal that is `working` or
