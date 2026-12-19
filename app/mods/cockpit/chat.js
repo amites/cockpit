@@ -25,7 +25,7 @@ import { ChatBox } from "./chatbox.js";
 import { windowsWords, forAccount } from "./usage.js";
 import { Started } from "./doctor.js";
 import { ChatStart } from "./chatstart.js";
-import { shiftEnter, nestEdit, newLineAt } from "./chat-lists.js";
+import { shiftEnter, nestEdit, newLineAt, moveItem, NEST, LIFT } from "./chat-lists.js";
 import { modelName, pickChips, modeOf, modeChoices, unaskedModes, asksLess, nextMode } from "./picks.js";
 import { statusMark } from "./chat-top.js";
 import { hint, keyText, panelFollows } from "./commands.js";
@@ -86,13 +86,14 @@ export function chatBindings() {
  * The chat's key context: a flag for each key it has a use for now, so any other key, or one it has nothing to do with,
  * keeps doing what it does elsewhere. Behind another screen, or while it does not hold the keyboard, the chat takes none.
  */
-export function chatContext({ front = true, holds = true, hints = false, question = false, live = false, closes = false, confirm = false, next = false, dialog = false, indents = false } = {}) {
+export function chatContext({ front = true, holds = true, hints = false, question = false, live = false, closes = false, confirm = false, next = false, dialog = false, indents = false, lists = false } = {}) {
   const flags = [];
   // A popup over the chat (the palette, a menu) has the keyboard: its keys are its own.
   if (!holds) return "CockpitChat";
   // A box that would indent on Tab (the Markdown editor) never does: Tab and ⇧Tab keep their chat meanings, else move focus.
-  if (front && (indents || (!confirm && (hints || question || dialog)))) flags.push(OWN_KEYS.tab);
-  if (front && (indents || (!confirm && live))) flags.push(OWN_KEYS["shift-tab"]);
+  // In a box of several lines Tab and ⇧Tab nest and lift the list item the cursor is on; elsewhere they do as above.
+  if (front && (indents || (!confirm && (lists || hints || question || dialog)))) flags.push(OWN_KEYS.tab);
+  if (front && (indents || (!confirm && (lists || live)))) flags.push(OWN_KEYS["shift-tab"]);
   if ((front && (hints || closes || next || dialog)) || confirm) flags.push(OWN_KEYS.escape);
   // The arrows move through what the terminal shows, while it shows a dialog or completes a command.
   if (front && !confirm && dialog) flags.push(...DIALOG_KEYS.map((key) => OWN_KEYS[key]));
@@ -1306,6 +1307,7 @@ export default class Chat {
     if (pick?.dismiss) return this.dismissNext(offer);
     // The person's own key other than a digit: the chat is theirs again, whoever put it on this agent.
     if (!/^[1-9]$/.test(key)) this.pointed = false;
+    if ((key === "tab" || key === "shift-tab") && this.moveListItem(key === "tab" ? NEST : LIFT)) return true;
     const row = this.row();
     const q = row ? this.model.shown(row) : null;
     if (key === "tab" && q) {
@@ -1522,11 +1524,25 @@ export default class Chat {
 
   /** Applies a list edit (chat-lists.js) as a small replace, so undo keeps its steps, and remembers the text it left. */
   listEdit(edit) {
-    if (!edit) return;
+    if (!edit || this.input.value().slice(edit.from, edit.to) === edit.insert) return;
     this.input.set_selected_range({ start: edit.from, end: edit.to });
     this.input.replace(edit.insert);
     this.input.set_selected_range({ start: edit.cursor, end: edit.cursor });
     this.listText = this.input.value();
+  }
+
+  /**
+   * ⇥ or ⇧⇥ in the box on a list line: the item nested or lifted a level. Whether the key was taken: a list item with
+   * nowhere to go keeps it too, so Tab does not move the focus out from under the person; off a list line, and on a
+   * top-level item for ⇧⇥, it does what it does elsewhere.
+   */
+  moveListItem(dir) {
+    if (!this.input.multiLine || !this.boxFocused) return false;
+    const at = this.input.selected_range?.()?.end;
+    const edit = at === undefined ? null : moveItem(this.input.value(), at, dir);
+    if (!edit) return false;
+    if (!edit.stay) this.listEdit(edit);
+    return true;
   }
 
   /** After a change: a list line the person just nested or lifted by typing spaces gets its marker to match. */
@@ -3552,6 +3568,7 @@ export default class Chat {
           live: Boolean(live),
           // Only while the Markdown box has the keyboard: elsewhere (the card, a button) Tab moves focus as it always did.
           indents: this.input.indents === true && this.boxFocused === true,
+          lists: this.input.multiLine === true && this.boxFocused === true,
           closes: Boolean(this.ending || this.handing || this.stoppable()),
           confirm: Boolean(this.confirm),
           next: this.nextKeys(),
