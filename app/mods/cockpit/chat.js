@@ -341,13 +341,21 @@ function prReadiness(row) {
 const READING_LAYOUT = "cockpit-chat";
 
 /**
+ * How long after a chat's last look another chat counts as just replacing it (a reloaded mod): a chat that comes up
+ * later than this, or with none before it, came up with the layout and takes the keyboard on its first look.
+ */
+const CHAT_GONE_MS = 3000;
+
+/**
  * Whether the box takes the keyboard: the window came in front, or the person moved to another tab or space, or the chat
  * screen (or the layout) came in front. `before` and `now` are {active, space, tab, front}, `front` meaning the chat is the
  * screen shown in the reading layout. A window coming in front leaves the keyboard where it was when something else had it
- * (`elsewhere`); a move takes it. The first look (`before` null) is where the chat opened: it takes nothing.
+ * (`elsewhere`); a move takes it. The first look (`before` null) takes it only for a chat that came up with the layout
+ * (`fresh`: switched to the reading layout, or the window opened in it), never one that replaced a chat looking just now.
  */
-export function boxTakesFocus({ before, now, elsewhere = false } = {}) {
-  if (!before || !now?.front || !now.active) return false;
+export function boxTakesFocus({ before, now, elsewhere = false, fresh = false } = {}) {
+  if (!now?.front || !now.active) return false;
+  if (!before) return fresh;
   if (!before.front || before.space !== now.space || before.tab !== now.tab) return true;
   return !before.active && !elsewhere;
 }
@@ -604,7 +612,11 @@ export default class Chat {
     const now = { active: Boolean(w?.active), space: f?.space ?? null, tab: f?.tab ?? null, front: layoutName() === READING_LAYOUT && inFront("chat") };
     const before = this.lastFront;
     this.lastFront = now;
-    if (!boxTakesFocus({ before, now, elsewhere: this.keyboardElsewhere || this.cardFocus.is_focused() || this.cancelFocus.is_focused() })) return;
+    // Every copy of the window shares globalThis: a chat looked just now means this one replaced it, not a layout switch.
+    const looked = globalThis.cockpitChatLook ?? 0;
+    globalThis.cockpitChatLook = Date.now();
+    const fresh = !before && Date.now() - looked > CHAT_GONE_MS;
+    if (!boxTakesFocus({ before, now, fresh, elsewhere: this.keyboardElsewhere || this.cardFocus.is_focused() || this.cancelFocus.is_focused() })) return;
     if (focusHeld()) return;
     if (this.boxFocused) return;
     this.input.focus();
