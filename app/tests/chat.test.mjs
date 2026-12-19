@@ -141,6 +141,8 @@ test("the box offers the agent's commands after a / and the folder's files after
   assert.equal(at.items[0].put, "look at @lib/pricing.ex ", "what was typed before the @ is kept");
 
   assert.equal(chat.hintsFor("nothing special", { commands, files }).items.length, 0);
+  const many = Array.from({ length: 20 }, (_, i) => ({ name: `c${i}` }));
+  assert.equal(chat.hintsFor("/c", { commands: many }).items.length, 8, "at most eight show");
 });
 
 // The chat with one subject: a VM whose shared state, focus and hub can be set, and an input that holds what is typed.
@@ -567,7 +569,7 @@ test("the chat's keys are bindings of its own context, so the box's Tab, ⏎ and
   assert.deepEqual(where("enter"), [true], "⏎ is the chat's only in its box");
   const flags = (state) => JSON.parse(JSON.stringify(f.mod.chatContext(state).split(" ").slice(1)));
   assert.deepEqual(flags({}), ["chat_complete"], "⏎ sends from the box, ⇧⏎ stays the box's new line");
-  assert.deepEqual(flags({ hints: true }), ["chat_tab", "chat_escape", "chat_complete"], "hints: Tab and ⏎ complete, ⎋ closes them");
+  assert.deepEqual(flags({ hints: true }), ["chat_tab", "chat_escape", "chat_up", "chat_down", "chat_complete"], "hints: ↑ and ↓ pick one, Tab and ⏎ complete it, ⎋ closes them");
   assert.deepEqual(flags({ question: true, live: true }), ["chat_tab", "chat_cycle", "chat_complete"], "a question takes Tab, a driven session ⇧⇥");
   assert.deepEqual(flags({ closes: true }), ["chat_escape", "chat_complete"], "a working turn or a question under the header takes ⎋");
   assert.deepEqual(flags({ confirm: true, hints: true, live: true }), ["chat_escape"], "the confirm keeps only ⎋");
@@ -912,6 +914,47 @@ test("⏎ on a mirrored / command with no menu read back runs it in the terminal
   f.type("/clear");
   f.chat.mirror = { text: "/clear" };
   assert.equal(f.chat.mirrored("/clear"), false, "a question waits: the words answer it");
+});
+
+test("a terminal agent's / command lists the hub's commands until its own menu is read, ↑ and ↓ picking one", async () => {
+  const f = await subjectFixture();
+  f.chat.watch("t41", f.cx);
+  const commands = [
+    { name: "clear", description: "Start a new conversation", aliases: ["reset", "new"] },
+    { name: "compact", description: "Free up context" },
+    { name: "copy", description: "Copy the last response" },
+    { name: "review", description: "Review it" },
+  ];
+  f.chat.value = { agent: { terminal: "app:t41", status: "idle" }, session: { commands }, messages: [] };
+  f.chat.model.row = () => ({ terminal: "app:t41", status: "idle" });
+  f.type("/c");
+  let hints = f.chat.hints();
+  assert.equal(hints.kind, "command", "no menu read off its screen: the hub's list");
+  assert.deepEqual(plain(hints.items.map((h) => h.label)), ["/clear", "/compact", "/copy"]);
+  assert.equal(hints.selected, 0);
+  assert.ok(f.mod.chatContext({ hints: true }).includes("chat_down"), "the arrows are the chat's while hints show");
+  assert.equal(f.chat.pressed({ keystroke: "down", key: "down" }, f.cx), true);
+  assert.equal(f.chat.pressed({ keystroke: "down", key: "down" }, f.cx), true);
+  assert.equal(f.chat.hints().selected, 2, "↓ twice: /copy");
+  f.chat.pressed({ keystroke: "up", key: "up" }, f.cx);
+  f.chat.pressed({ keystroke: "up", key: "up" }, f.cx);
+  f.chat.pressed({ keystroke: "up", key: "up" }, f.cx);
+  assert.equal(f.chat.hints().selected, 2, "↑ past the top comes round to the bottom");
+  f.chat.pressed({ keystroke: "tab", key: "tab" }, f.cx);
+  assert.equal(f.chat.input.value(), "/copy ", "Tab puts the one picked in the box");
+  f.type("/res");
+  hints = f.chat.hints();
+  assert.deepEqual(plain(hints.items.map((h) => h.label)), ["/clear"], "an alias finds its command");
+  assert.match(hints.items[0].hint, /^\(reset\) /);
+  assert.equal(hints.selected, 0, "new words, the first row again");
+  f.type("/copy");
+  assert.equal(f.chat.pressed({ keystroke: "enter", key: "enter" }, f.cx), false, "⏎ on a command typed in full is not a completion: it sends");
+  assert.equal(f.chat.input.value(), "/copy");
+  // Its own menu read: that is what shows.
+  f.type("/co");
+  f.chat.mirror = { text: "/co" };
+  f.chat.value = { ...f.chat.value, session: { commands, menu: { items: [{ label: "/compact", hint: "" }], selected: 0 } } };
+  assert.equal(f.chat.hints().kind, "mirror");
 });
 
 test("a dialog in the terminal takes the keys and answers from its card; a driven session's / command goes through the queue", async () => {

@@ -171,7 +171,7 @@ test("the chat's key context takes 1, 2, 3 and 0 only while next steps show", as
   const { mod } = await fixture();
   const flags = (state) => plain(mod.chatContext(state).split(" ").slice(1));
   assert.deepEqual(flags({ next: true }), ["chat_escape", "chat_complete", "chat_next"]);
-  assert.deepEqual(flags({ next: true, hints: true }), ["chat_tab", "chat_escape", "chat_complete"], "the box's hints come first");
+  assert.deepEqual(flags({ next: true, hints: true }), ["chat_tab", "chat_escape", "chat_up", "chat_down", "chat_complete"], "the box's hints come first");
   assert.deepEqual(flags({ next: true, front: false }), [], "behind another screen, none");
   assert.deepEqual(flags({ next: true, holds: false }), [], "a popup over the chat has the keyboard");
   assert.deepEqual(flags({ next: true, confirm: true }), ["chat_escape"], "the confirm keeps only ⎋");

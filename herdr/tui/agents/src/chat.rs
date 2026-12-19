@@ -249,6 +249,8 @@ pub fn view(args: &Value, doc: &dyn Fn(&str) -> Value) -> Value {
             "task": shown.task.filter(|_| working).map(Value::from).unwrap_or(Value::Null),
             "detail": shown.detail.filter(|_| working).map(Value::from).unwrap_or(Value::Null),
             "dialog": dialog, "menu": menu, "input": read.input.map(Value::from).unwrap_or(Value::Null),
+            // For the box's "/" hints while the terminal's own menu is not read: a driven session publishes its own.
+            "commands": if terminal { Value::from(cockpit_core::commands::listed(row["agent"].as_str().unwrap_or_default(), cwd)) } else { Value::Null },
             "context": usage.context_percent(), "cost": usage.cost,
         },
         "messages": messages,
