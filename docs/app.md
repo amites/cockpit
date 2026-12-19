@@ -618,7 +618,12 @@ read off the screen by the chat view's `task` and `detail`), else the transcript
 the rest. The box's bar shows the mode a terminal agent runs in and its focus mode, from its footer and transcript;
 where its agent has them (`cycle`, `focus` in its row of the table), the mode is a menu the hub sets by pressing the
 agent's own ⇧⇥ until its footer shows the mode picked (one that asks less going through the confirm), and Focus a click
-that types `/focus` once it rests.
+that types `/focus` once it rests. Between the effort and speed pickers, a phone button shows whether the terminal
+agent is connected to Remote Control (lit) or not (dimmed), from the chat view's `session.remote`, read for Claude Code
+off the `bridgeSessionId` in its `~/.claude/sessions/<pid>.json`. Where its agent has a `remote` command in the table,
+a click once it rests runs `agents remote_control {terminal, on}`: connecting types `/remote-control`; disconnecting
+types it too and picks "Disconnect this session" in the dialog it opens, leaving the dialog up for you when it does
+not read as a list. Only a person turns it on or off, never an agent's tools.
 
 **Files, Git and Search** (`files.js`, `git.js`, `search.js`, `projects.js`). In Cockpit Chat the side panel's Files and
 Changes are cockpit's, unless `chat.projectPanels` is off; the Changes slot (⌃⌘5) holds the Git panel. The chat view's `session.repos` names the git repositories its agent

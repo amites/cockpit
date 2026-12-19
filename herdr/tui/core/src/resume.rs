@@ -123,6 +123,22 @@ fn claude_sessions() -> Map<String, Value> {
     out
 }
 
+/// Whether the running Claude Code session `id` is connected to Remote Control, as its own registry says: its entry
+/// names a `bridgeSessionId` while it is (Claude Code 2.1.345). None where no running session has that id; of two
+/// entries for it (one a resume left behind), the one updated last speaks.
+pub fn claude_remote(id: &str) -> Option<bool> {
+    if id.is_empty() {
+        return None;
+    }
+    remote_in(claude_sessions().into_values(), id)
+}
+
+/// Whether the session `id` is connected to Remote Control, among Claude Code's registry `entries`.
+fn remote_in(entries: impl Iterator<Item = Value>, id: &str) -> Option<bool> {
+    let entry = entries.filter(|v| v["sessionId"] == id).max_by_key(|v| v["updatedAt"].as_u64().unwrap_or(0))?;
+    Some(entry["bridgeSessionId"].as_str().is_some_and(|s| !s.is_empty()))
+}
+
 fn seen_in_app() -> Option<Vec<Seen>> {
     let listed = frontend::hc(&["ls"])?;
     let mut registry = None;
@@ -390,6 +406,26 @@ pub fn keep() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_control_is_on_while_the_registry_names_a_bridge_session() {
+        let entries = || {
+            vec![
+                json!({"pid": 1, "sessionId": "s-on", "bridgeSessionId": "session_01abc", "updatedAt": 5}),
+                json!({"pid": 2, "sessionId": "s-off", "updatedAt": 5}),
+                json!({"pid": 3, "sessionId": "s-null", "bridgeSessionId": null}),
+                // A resumed session's older entry is left behind: the newer one speaks.
+                json!({"pid": 4, "sessionId": "s-moved", "bridgeSessionId": "session_01old", "updatedAt": 1}),
+                json!({"pid": 5, "sessionId": "s-moved", "updatedAt": 9}),
+            ]
+            .into_iter()
+        };
+        assert_eq!(remote_in(entries(), "s-on"), Some(true));
+        assert_eq!(remote_in(entries(), "s-off"), Some(false));
+        assert_eq!(remote_in(entries(), "s-null"), Some(false));
+        assert_eq!(remote_in(entries(), "s-moved"), Some(false));
+        assert_eq!(remote_in(entries(), "s-gone"), None, "no running session: not known");
+    }
 
     fn seen(handle: &str, session: &str, created: u64) -> Seen {
         Seen { handle: handle.into(), agent: "claude".into(), session: session.into(), cwd: "/code/api".into(), name: "api".into(), created }

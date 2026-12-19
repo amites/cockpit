@@ -118,6 +118,9 @@ pub struct Agent {
     pub cycle: Option<Vec<String>>,
     /// What typed in its terminal turns its focus view on or off (Claude Code's `/focus`). None where it has none.
     pub focus: Option<String>,
+    /// What typed in its terminal connects it to Remote Control, or opens the dialog that disconnects it (Claude Code's
+    /// `/remote-control`). None where it has none.
+    pub remote: Option<String>,
     /// How an effort level is passed at start, `{effort}`. None where not measured.
     pub effort: Option<Vec<String>>,
     /// How fast mode is set at start: `{fast}` as true or false, `{speed}` as fast or default. Switches without a value
@@ -328,6 +331,7 @@ impl Row<'_> {
             light: None,
             cycle: None,
             focus: None,
+            remote: None,
             effort: None,
             fast: None,
             live: vec![],
@@ -639,9 +643,11 @@ const PICKS: &[Measured] = &[
     },
 ];
 
-/// How each agent moves to its next permission mode and toggles its focus view in its own terminal, as measured: Claude
-/// Code 2.1.311 cycles auto, manual, accept edits and plan on ⇧⇥, and `/focus` says "Focus view enabled" or "disabled".
-const TERMINAL: &[(&str, &[&str], &str)] = &[("claude", &["shift+tab"], "/focus")];
+/// How each agent moves to its next permission mode, toggles its focus view and its Remote Control in its own terminal,
+/// as measured: Claude Code 2.1.311 cycles auto, manual, accept edits and plan on ⇧⇥, and `/focus` says "Focus view
+/// enabled" or "disabled"; in 2.1.345 `/remote-control` connects a session that is not connected and, in one that is,
+/// opens a dialog whose rows include "Disconnect this session".
+const TERMINAL: &[(&str, &[&str], &str, &str)] = &[("claude", &["shift+tab"], "/focus", "/remote-control")];
 
 /// The settings a running session accepts and when each applies: the next model call or by the next turn.
 const LIVE: &[(&str, &[(Setting, &str)])] = &[("claude", &[(Setting::Model, "call"), (Setting::Effort, "turn"), (Setting::Fast, "turn")])];
@@ -695,8 +701,9 @@ pub fn builtin() -> Vec<Agent> {
                 (agent.offered, agent.efforts, agent.effort, agent.fast) = (v(p.offered), v(p.efforts), control(p.effort), control(p.fast));
                 agent.light = (!p.light.is_empty()).then(|| p.light.to_string());
             }
-            if let Some((_, cycle, focus)) = TERMINAL.iter().find(|(id, _, _)| *id == row.id) {
+            if let Some((_, cycle, focus, remote)) = TERMINAL.iter().find(|(id, _, _, _)| *id == row.id) {
                 (agent.cycle, agent.focus) = (control(cycle), (!focus.is_empty()).then(|| focus.to_string()));
+                agent.remote = (!remote.is_empty()).then(|| remote.to_string());
             }
             agent.live = LIVE.iter().find(|(id, _)| *id == row.id).map(|(_, l)| l.iter().map(|(setting, _)| *setting).collect()).unwrap_or_default();
             agent.typing = typing(row.id);
@@ -1203,6 +1210,7 @@ fn laid_over(mut list: Vec<Agent>, overrides: &serde_json::Map<String, Value>) -
             light: None,
             cycle: None,
             focus: None,
+            remote: None,
             effort: None,
             fast: None,
             live: vec![],
@@ -1253,6 +1261,9 @@ fn laid_over(mut list: Vec<Agent>, overrides: &serde_json::Map<String, Value>) -
         }
         if let Some(focus) = o["focus"].as_str() {
             agent.focus = (!focus.trim().is_empty()).then(|| focus.trim().to_string());
+        }
+        if let Some(remote) = o["remote"].as_str() {
+            agent.remote = (!remote.trim().is_empty()).then(|| remote.trim().to_string());
         }
         // An empty list says it has no such control.
         for (key, field) in [
@@ -2316,6 +2327,16 @@ mod tests {
             "else the help's"
         );
         assert_eq!(row("pi").picks_json(None, &Help::default())["modes"], serde_json::json!([]), "no modes known");
+    }
+
+    #[test]
+    fn claude_code_connects_to_remote_control_by_its_command_and_the_config_can_turn_it_off() {
+        let list = builtin();
+        let remote = |list: &[Agent], id: &str| list.iter().find(|a| a.id == id).and_then(|a| a.remote.clone());
+        assert_eq!(remote(&list, "claude").as_deref(), Some("/remote-control"));
+        assert_eq!(remote(&list, "codex"), None, "no Remote Control measured");
+        let off = laid_over(builtin(), serde_json::json!({"claude": {"remote": " "}}).as_object().unwrap());
+        assert_eq!(remote(&off, "claude"), None, "a blank command says it has none");
     }
 
     #[test]
