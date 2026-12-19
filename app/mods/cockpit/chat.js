@@ -278,8 +278,15 @@ export function workedFor(secs, done) {
  * What the box offers under what has been typed: the agent's own slash commands after a "/", the folder's files
  * after an "@". Both are the real thing — the agent publishes its commands, the folder is read with git.
  */
-/** How many hints the box shows under what is typed. */
-const HINTS_SHOWN = 8;
+/** How many hints the box shows at once under what is typed; the rest scroll into view with ↑ and ↓. */
+export const HINTS_SHOWN = 8;
+/** The most hints kept for what is typed: past this, typing more letters is quicker than scrolling. */
+const HINTS_KEPT = 60;
+
+/** The first hint row drawn so that row `selected` of `count` shows among `HINTS_SHOWN`. */
+export function hintWindow(selected, count) {
+  return Math.max(0, Math.min(selected - HINTS_SHOWN + 1, count - HINTS_SHOWN));
+}
 
 /** A command found by an alias says which: "(reset) " before its description. */
 function aliasNote(c, want) {
@@ -296,7 +303,7 @@ export function hintsFor(typed, { commands, files } = {}) {
     const named = (commands ?? []).filter((c) => starts(c.name));
     const aliased = (commands ?? []).filter((c) => !starts(c.name) && (c.aliases ?? []).some(starts));
     const items = [...named, ...aliased]
-      .slice(0, HINTS_SHOWN)
+      .slice(0, HINTS_KEPT)
       .map((c) => ({ label: `/${c.name}`, hint: aliasNote(c, want) + (c.description ?? ""), put: `/${c.name} ` }));
     return { kind: "command", items };
   }
@@ -306,7 +313,7 @@ export function hintsFor(typed, { commands, files } = {}) {
   const before = text.slice(0, at.index + at[0].length - at[1].length - 1);
   const items = (files ?? [])
     .filter((f) => f.toLowerCase().includes(want))
-    .slice(0, 8)
+    .slice(0, HINTS_KEPT)
     .map((f) => ({ label: f.split("/").pop(), hint: f, put: `${before}@${f} ` }));
   return { kind: "file", items };
 }
@@ -3170,6 +3177,8 @@ export default class Chat {
     const dialog = this.dialog();
     // Not over the hints: a "/" typed is the box's own.
     const offer = hints.items.length || dialog ? null : this.nextOffer();
+    // The first hint row drawn: the rows scroll so the one picked shows.
+    const top = hintWindow(hints.selected ?? 0, hints.items.length);
     const mode = modeOf(this.picksOf(), live?.mode) ?? modeOf(this.picksOf(), "default") ?? UNKNOWN_MODE(live?.mode);
     // Its cost is cockpit's estimate from the transcript, as everywhere, not the figure the agent reports.
     const seat = { ...(live ? { cwd: live.cwd } : (this.value?.session ?? {})), cost: row?.cost };
@@ -3248,8 +3257,9 @@ export default class Chat {
             .border_color(k.border)
             .shadow_sm()
             .children(
-              hints.items.map((c, i) =>
-                h_flex()
+              hints.items.slice(top, top + HINTS_SHOWN).map((c, at) => {
+                const i = top + at;
+                return h_flex()
                   .id(`chat-hint-${i}`)
                   .h(28)
                   .px(8)
@@ -3262,8 +3272,11 @@ export default class Chat {
                   .hover((s) => s.bg(k.accent))
                   .on_click((_e, cx) => (hints.kind === "mirror" ? this.menuPick(i, hints.selected ?? 0, cx) : this.complete(c.put, cx)))
                   .child(div().flex_none().font_medium().text_color(k.foreground).child(c.label))
-                  .child(div().flex_1().min_w(0).truncate().text_size(TEXT.xs).text_color(k.dim).child(c.hint)),
-              ),
+                  .child(div().flex_1().min_w(0).truncate().text_size(TEXT.xs).text_color(k.dim).child(c.hint));
+              }),
+            )
+            .when(hints.items.length > HINTS_SHOWN, (e) =>
+              e.child(div().px(8).pt(2).text_size(TEXT.xs).text_color(k.dim).child(`${(hints.selected ?? 0) + 1} of ${hints.items.length} · ↑ ↓ for more`)),
             ),
         ),
       )

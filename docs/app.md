@@ -603,7 +603,8 @@ agent's own box (`agents type`), the agent's completion menu comes back as the h
 cursor is on marked; Tab, ↑ and ↓ move it there, a click moves and completes), ⏎ runs the command there and empties
 the box (its dialog then comes back as above), ⎋ empties both boxes. Until its menu is read (and where it never is: a
 busy terminal, a box holding words cockpit did not type), the hints are `session.commands` whose name, or an alias
-(shown as `(reset)`), starts with what is typed, at most eight: ↑ and ↓ pick one, Tab or ⏎ puts it in the box, and ⏎
+(shown as `(reset)`), starts with what is typed, the built-in ones first: eight show at a time, ↑ and ↓ pick one and
+scroll the rest into view (up to sixty kept), Tab or ⏎ puts it in the box, and ⏎
 on a command typed out in full sends it. A driven session has no terminal: its commands
 go as words through the queue, except what its table routes (`DRIVEN_SLASH` in `core/src/agent.rs`): `/model X`,
 `/effort X` and `/fast on|off` become the session's own setting, and `/resume`, `/config`, `/login`… are refused with
