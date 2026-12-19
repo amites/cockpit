@@ -352,8 +352,11 @@ test("driven mode confirmations name folders with either path separator", async 
 test("the box takes the keyboard as the window, a tab, a space or the screen comes in front", async () => {
   const { mod } = await fixture({ shown: "chat" });
   const at = { active: true, space: "s1", tab: "t1", front: true };
-  const take = (before, now, elsewhere) => mod.boxTakesFocus({ before, now: { ...at, ...now }, elsewhere });
-  assert.equal(take(null, {}), false, "the first look takes nothing");
+  const take = (before, now, elsewhere, fresh) => mod.boxTakesFocus({ before, now: { ...at, ...now }, elsewhere, fresh });
+  assert.equal(take(null, {}), false, "the first look of a chat that replaced another takes nothing");
+  assert.equal(take(null, {}, false, true), true, "the first look after switching to the reading layout takes it");
+  assert.equal(take(null, { active: false }, false, true), false, "not with the window behind");
+  assert.equal(take(null, { front: false }, false, true), false, "not with another screen in front");
   assert.equal(take(at, {}), false, "nothing moved");
   assert.equal(take(at, { tab: "t2" }), true, "another tab");
   assert.equal(take(at, { space: "s2" }), true, "another space");
