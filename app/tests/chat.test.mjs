@@ -141,8 +141,13 @@ test("the box offers the agent's commands after a / and the folder's files after
   assert.equal(at.items[0].put, "look at @lib/pricing.ex ", "what was typed before the @ is kept");
 
   assert.equal(chat.hintsFor("nothing special", { commands, files }).items.length, 0);
-  const many = Array.from({ length: 20 }, (_, i) => ({ name: `c${i}` }));
-  assert.equal(chat.hintsFor("/c", { commands: many }).items.length, 8, "at most eight show");
+  const many = Array.from({ length: 100 }, (_, i) => ({ name: `c${i}` }));
+  assert.equal(chat.hintsFor("/c", { commands: many }).items.length, 60, "the first sixty are kept, for ↑ and ↓ to scroll through");
+  assert.equal(chat.hintWindow(0, 20), 0, "eight show from the top");
+  assert.equal(chat.hintWindow(7, 20), 0);
+  assert.equal(chat.hintWindow(8, 20), 1, "the ninth picked: the rows scroll by one");
+  assert.equal(chat.hintWindow(19, 20), 12, "the last picked: the last eight show");
+  assert.equal(chat.hintWindow(2, 3), 0, "fewer than eight never scroll");
 });
 
 // The chat with one subject: a VM whose shared state, focus and hub can be set, and an input that holds what is typed.

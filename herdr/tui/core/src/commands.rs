@@ -65,7 +65,8 @@ const LISTED_FOR: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// Every command agent `id` offers in `cwd`, for a chat that has no menu of the agent's own to read: its built-in ones,
 /// then the person's, the project's and the installed plugins' commands and skills, each `{name, description,
-/// aliases?}`, one per name (a person's own file over a built-in), by name.
+/// aliases?}`, one per name (a person's own file over a built-in): the built-in ones first, as the agent's own menu
+/// lists them before what was added to it, each part by name.
 pub fn listed(id: &str, cwd: &str) -> Vec<Value> {
     type Listed = HashMap<(String, String), (std::time::Instant, Vec<Value>)>;
     static LISTED: Mutex<Option<Listed>> = Mutex::new(None);
@@ -89,13 +90,16 @@ pub fn listed(id: &str, cwd: &str) -> Vec<Value> {
 pub fn listed_in(id: &str, home: &str, cwd: &str) -> Vec<Value> {
     let own = crate::agent::get(id).map(|a| a.id).unwrap_or_else(|| id.to_string());
     let mut by_name: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
+    let mut built_in: Vec<String> = Vec::new();
     if let Some((_, json)) = BUILT_IN.iter().find(|(a, _)| *a == own) {
         for c in serde_json::from_str::<Vec<Value>>(json).unwrap_or_default() {
             if let Some(name) = c["name"].as_str() {
+                built_in.push(name.to_string());
                 by_name.insert(name.to_string(), c.clone());
             }
         }
     }
+    built_in.sort();
     let mut add = |name: String, description: String| {
         if !name.is_empty() {
             by_name.insert(name.clone(), serde_json::json!({"name": name, "description": description}));
@@ -121,7 +125,9 @@ pub fn listed_in(id: &str, home: &str, cwd: &str) -> Vec<Value> {
             }
         }
     }
-    by_name.into_values().collect()
+    let mut out: Vec<Value> = built_in.iter().filter_map(|n| by_name.remove(n)).collect();
+    out.extend(by_name.into_values());
+    out
 }
 
 /// The plugins Claude Code installed for `cwd` and has on, each `(name, install folder)`: a user's install anywhere, a
@@ -322,9 +328,14 @@ mod tests {
         write(h.join(".claude/settings.json"), &json!({"enabledPlugins": {"mem@market": false, "tools@market": true}}).to_string());
         let list = listed_in("claude", &h.to_string_lossy(), &cwd.path().to_string_lossy());
         let names: Vec<&str> = list.iter().filter_map(|c| c["name"].as_str()).collect();
-        let mut sorted = names.clone();
-        sorted.sort_unstable();
-        assert_eq!(names, sorted, "by name");
+        let first_own = names.iter().position(|n| *n == "crew").unwrap();
+        assert!(names[..first_own].contains(&"clear") && names[..first_own].contains(&"copy"), "the built-in ones first");
+        let (built, added) = names.split_at(names.iter().position(|n| *n == "workflows").unwrap() + 1);
+        for part in [built, added] {
+            let mut sorted = part.to_vec();
+            sorted.sort_unstable();
+            assert_eq!(part, &sorted[..], "each part by name");
+        }
         for want in ["clear", "compact", "crew", "deploy", "tools:ship", "tools:tidy", "kit:make"] {
             assert!(names.contains(&want), "{want} in {names:?}");
         }
