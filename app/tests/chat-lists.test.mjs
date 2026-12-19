@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { shiftEnter, nestEdit, newLineAt } from "../mods/cockpit/chat-lists.js";
+import { shiftEnter, nestEdit, newLineAt, moveItem, NEST, LIFT } from "../mods/cockpit/chat-lists.js";
 
 /** Applies an edit to the text, as the box does, and returns the text and the cursor's place in it. */
 function apply(text, edit) {
@@ -35,46 +35,72 @@ test("⇧⏎ keeps a ')' marker", () => {
   assert.equal(shift("1) foo").text, "1) foo\n2) ");
 });
 
-test("⇧⏎ on an empty item ends the list and leaves the line empty", () => {
-  assert.deepEqual(shift("- foo\n- "), { text: "- foo\n", cursor: 6 });
+test("⇧⏎ twice at the top level ends the list, a blank line under it so what follows is not its last item's", () => {
+  const first = shift("- foo");
+  const second = apply(`${first.text}\n`, shiftEnter(`${first.text}\n`, first.text.length + 1));
+  assert.deepEqual(second, { text: "- foo\n\n", cursor: 7 });
+  assert.deepEqual(shift("1. a\n2. "), { text: "1. a\n\n", cursor: 6 });
+  // Nothing above it: the empty marker just goes.
   assert.deepEqual(shift("3. "), { text: "", cursor: 0 });
 });
 
+test("⇧⏎ twice in a sub-list lifts the empty item to its parent's level, carrying on the parent's numbering", () => {
+  assert.deepEqual(shift("1. a\n   1. b\n   2. "), { text: "1. a\n   1. b\n2. ", cursor: 16 });
+  assert.equal(shift("- a\n  - b\n  - ").text, "- a\n  - b\n- ");
+  assert.equal(shift("- a\n  1. b\n  2. ").text, "- a\n  1. b\n- ");
+  // Three levels: one level a time, then out of the list.
+  const deep = "1. a\n   - b\n     1. c\n     2. ";
+  const once = shift(deep);
+  assert.equal(once.text, "1. a\n   - b\n     1. c\n   - ");
+  const twice = apply(`${once.text}\n`, shiftEnter(`${once.text}\n`, once.text.length + 1));
+  assert.equal(twice.text, "1. a\n   - b\n     1. c\n2. ");
+});
+
+test("⇧⏎ in the middle of an item's line is a plain new line", () => {
+  const text = "- \nfoo";
+  assert.equal(shiftEnter(text, 3), null);
+});
+
 test("two spaces after a fresh marker nest it, a numbered one restarting at 1", () => {
-  assert.equal(type("1. a\n2.  ", 8, " ").text, "1. a\n  1. ");
+  assert.equal(type("1. a\n2.  ", 8, " ").text, "1. a\n   1. ");
   assert.equal(type("- a\n-  ", 6, " ").text, "- a\n  - ");
-  assert.equal(type("1) a\n2)  ", 8, " ").text, "1) a\n  1) ");
+  assert.equal(type("1) a\n2)  ", 8, " ").text, "1) a\n   1) ");
   assert.equal(type("1. a\n2. ", 8, " ").text, "1. a\n2.  ");
 });
 
-test("spaces typed before an item nest it past the previous item's indent", () => {
-  const one = type("1. a\n2. b", 5, " ");
-  assert.equal(one.text, "1. a\n 2. b");
-  const two = type(one.text, 6, " ");
-  assert.deepEqual(two, { text: "1. a\n  1. b", cursor: 7 });
+test("a space typed before an item nests it where the item above's text starts", () => {
+  assert.deepEqual(type("1. a\n2. b", 5, " "), { text: "1. a\n   1. b", cursor: 8 });
   assert.equal(type("- a\n- b", 4, "  ").text, "- a\n  - b");
-  assert.equal(type("  1. a\n  2. b", 9, "  ").text, "  1. a\n    1. b");
+  assert.equal(type("10. a\n11. b", 6, " ").text, "10. a\n    1. b");
+  assert.equal(type("   1. a\n   2. b", 11, " ").text, "   1. a\n      1. b");
+  // The first item has nothing to nest under: the space stays as typed.
+  assert.equal(type("1. a", 0, " ").text, " 1. a");
 });
 
-test("⇧⏎ after a sub-item continues the sub-list, lifting it resumes the parent's numbering", () => {
-  assert.equal(shift("1. a\n  1. b").text, "1. a\n  1. b\n  2. ");
-  // Half way out, at an indent no item has, nothing changes; at the parent's indent the next number comes.
-  assert.equal(nestEdit("1. a\n2. b\n  1. c\n  2. ", "1. a\n2. b\n  1. c\n 2. ", 20), null);
-  const parent = nestEdit("1. a\n2. b\n  1. c\n 2. ", "1. a\n2. b\n  1. c\n2. ", 19);
-  assert.deepEqual(parent && apply("1. a\n2. b\n  1. c\n2. ", parent), { text: "1. a\n2. b\n  1. c\n3. ", cursor: 19 });
+test("⇧⏎ after a sub-item continues the sub-list at its level, a space deleted lifts it to the parent's", () => {
+  assert.equal(shift("1. a\n   1. b").text, "1. a\n   1. b\n   2. ");
+  const before = "1. a\n2. b\n   1. c\n   2. ";
+  const after = "1. a\n2. b\n   1. c\n  2. ";
+  assert.deepEqual(apply(after, nestEdit(before, after, 20)), { text: "1. a\n2. b\n   1. c\n3. ", cursor: 18 });
+});
+
+test("an item nested next to a sub-list joins it, taking its marker and next number", () => {
+  assert.equal(type("1. a\n   1. x\n2. b", 13, " ").text, "1. a\n   1. x\n   2. b");
+  assert.equal(type("1. a\n   - x\n2. b", 12, " ").text, "1. a\n   - x\n   - b");
 });
 
 test("a bullet nested under a number stays a bullet, and the reverse", () => {
-  assert.equal(type("1. a\n- b", 5, "  ").text, "1. a\n  - b");
+  assert.equal(type("1. a\n- b", 5, " ").text, "1. a\n   - b");
   assert.equal(type("- a\n1. b", 4, "  ").text, "- a\n  1. b");
 });
 
 test("pasted text and other edits are never rewritten", () => {
   const before = "- a\n- b";
   const pasted = "- a\n  - x\n  - y\n- b";
+  assert.equal(nestEdit("1. a\n2. b", "1. a\n2. b   ", 12), null);
   assert.equal(nestEdit(before, "- a\n  1. x\n- b", 11), null);
   assert.equal(nestEdit(before, pasted, 4), null);
-  assert.equal(nestEdit("1. a\n2. b", "1. a\n   2. b", 8), null);
+  assert.equal(nestEdit("1. a\n2. b", "1. a\n    2. b", 9), null);
   assert.equal(nestEdit("1. a\n2. b", "1. a\n2. bx", 10), null);
   assert.equal(nestEdit("1. a\n2. b", "1. a\n2. b", 9), null);
 });
@@ -83,8 +109,8 @@ test("pasted CRLF lines still read as list items", () => {
   const text = "1. a\r\n";
   assert.deepEqual(apply(text, shiftEnter(text, text.length)), { text: "1. a\r\n2. ", cursor: 9 });
   const empty = "1. a\r\n2. \r\n";
-  assert.deepEqual(apply(empty, shiftEnter(empty, empty.length)), { text: "1. a\r\n", cursor: 6 });
-  assert.deepEqual(type("1. a\r\n2. b", 6, "  "), { text: "1. a\r\n  1. b", cursor: 8 });
+  assert.deepEqual(apply(empty, shiftEnter(empty, empty.length)), { text: "1. a\r\n\r\n", cursor: 8 });
+  assert.deepEqual(type("1. a\r\n2. b", 6, " "), { text: "1. a\r\n   1. b", cursor: 9 });
 });
 
 test("a new line typed is told apart from other changes", () => {
@@ -97,4 +123,49 @@ test("a new line typed is told apart from other changes", () => {
 test("a ⇧⏎ continued twice (submit, then the change) adds one marker", () => {
   const first = apply("- a\n", shiftEnter("- a\n", 4));
   assert.equal(shiftEnter(first.text, first.cursor), null);
+});
+
+test("⇥ nests the item the cursor is on, ⇧⇥ lifts it, the cursor keeping its character", () => {
+  const text = "1. a\n2. bc";
+  const nested = apply(text, moveItem(text, 10, NEST));
+  assert.deepEqual(nested, { text: "1. a\n   1. bc", cursor: 13 });
+  assert.deepEqual(apply(nested.text, moveItem(nested.text, nested.cursor, LIFT)), { text: "1. a\n2. bc", cursor: 10 });
+});
+
+test("⇥ on a list item with nothing to nest under stays put, ⇧⇥ at the top level and off a list does nothing", () => {
+  assert.deepEqual(moveItem("1. a", 4, NEST), { stay: true });
+  assert.deepEqual(moveItem("- a\n  - b\n- c", 13, NEST), { from: 10, to: 13, insert: "  - c", cursor: 15 });
+  assert.equal(moveItem("1. a", 4, LIFT), null);
+  assert.equal(moveItem("plain", 2, NEST), null);
+  // A paragraph between ends the list: nothing above to nest under.
+  assert.deepEqual(moveItem("- a\ntext\n- b", 12, NEST), { stay: true });
+});
+
+test("numbered lists nest under numbered lists, several levels deep", () => {
+  let text = "1. a\n2. b";
+  text = apply(text, moveItem(text, text.length, NEST)).text;
+  assert.equal(text, "1. a\n   1. b");
+  text = `${text}\n   2. c`;
+  text = apply(text, moveItem(text, text.length, NEST)).text;
+  assert.equal(text, "1. a\n   1. b\n      1. c");
+  text = apply(text, moveItem(text, text.length, LIFT)).text;
+  assert.equal(text, "1. a\n   1. b\n   2. c");
+  text = apply(text, moveItem(text, text.length, LIFT)).text;
+  assert.equal(text, "1. a\n   1. b\n2. c");
+});
+
+test("a top-level list indented a few spaces ends on ⇧⏎ twice rather than lifting", () => {
+  assert.deepEqual(shift("  - a\n  - "), { text: "  - a\n\n", cursor: 7 });
+  assert.equal(shift("text\n\n - a\n - ").text, "text\n\n - a\n\n");
+});
+
+test("tab-indented items and a tab after the marker still continue and end", () => {
+  assert.equal(shift("\t- a").text, "\t- a\n\t- ");
+  assert.equal(shift("1.\ta").text, "1.\ta\n2.\t");
+  assert.equal(shift("- a\n\t- ").text, "- a\n- ");
+});
+
+test("ending a list of CRLF lines keeps CRLF", () => {
+  const text = "- a\r\n- \n";
+  assert.equal(apply(text, shiftEnter(text, text.length)).text, "- a\r\n\r\n");
 });
