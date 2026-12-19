@@ -1,0 +1,580 @@
+[
+ {
+  "name": "access",
+  "description": "Show a read-only list of verification programs your account is in"
+ },
+ {
+  "name": "add-dir",
+  "description": "Add a working directory for file access"
+ },
+ {
+  "name": "advisor",
+  "description": "Enable or disable the advisor tool, which consults a second model"
+ },
+ {
+  "name": "agents",
+  "description": "Print a reminder to ask Claude to create or manage subagents"
+ },
+ {
+  "name": "artifact-capabilities",
+  "description": "Load the reference for runtime capabilities of published artifacts"
+ },
+ {
+  "name": "artifact-diagramming",
+  "description": "Load diagramming guidance for artifacts"
+ },
+ {
+  "name": "artifacts",
+  "description": "List your artifacts and attach, open, or copy one"
+ },
+ {
+  "name": "auto-mode-setup",
+  "description": "Draft autoMode.environment entries from your project and recent sessions"
+ },
+ {
+  "name": "autocompact",
+  "description": "Set the auto-compact window size, or return to auto"
+ },
+ {
+  "name": "autofix-pr",
+  "description": "Spawn a cloud session that fixes CI failures and review comments on the PR"
+ },
+ {
+  "name": "background",
+  "description": "Detach the session to run as a background agent",
+  "aliases": [
+   "bg"
+  ]
+ },
+ {
+  "name": "batch",
+  "description": "Run large-scale parallel changes across the codebase in worktrees"
+ },
+ {
+  "name": "branch",
+  "description": "Branch the current conversation to try a different direction"
+ },
+ {
+  "name": "btw",
+  "description": "Ask a side question without adding to the conversation history"
+ },
+ {
+  "name": "buddy",
+  "description": "Hatch or pick a virtual pet that sits beside the message box"
+ },
+ {
+  "name": "bug",
+  "description": "Report a bug or share your conversation",
+  "aliases": [
+   "share"
+  ]
+ },
+ {
+  "name": "cd",
+  "description": "Move the session to a new working directory, keeping the conversation"
+ },
+ {
+  "name": "changelog",
+  "description": "Browse and search release notes for each version",
+  "aliases": [
+   "release-notes"
+  ]
+ },
+ {
+  "name": "chrome",
+  "description": "Configure Claude in Chrome settings"
+ },
+ {
+  "name": "claude-api",
+  "description": "Load Claude API and Managed Agents reference material"
+ },
+ {
+  "name": "claude-approvals",
+  "description": "Edit, explain, or tune a Claude Approvals policy or classifier"
+ },
+ {
+  "name": "claude-in-chrome",
+  "description": "Have Claude carry out a browser task through Claude in Chrome"
+ },
+ {
+  "name": "clear",
+  "description": "Start a new conversation with empty context",
+  "aliases": [
+   "reset",
+   "new"
+  ]
+ },
+ {
+  "name": "code-review",
+  "description": "Review the current diff, PR, branch, or path for correctness bugs",
+  "aliases": [
+   "review"
+  ]
+ },
+ {
+  "name": "color",
+  "description": "Set the prompt bar color for the current session"
+ },
+ {
+  "name": "compact",
+  "description": "Free up context by summarizing the conversation so far"
+ },
+ {
+  "name": "config",
+  "description": "Open the Settings interface, or set key=value pairs directly",
+  "aliases": [
+   "settings"
+  ]
+ },
+ {
+  "name": "context",
+  "description": "Visualize current context usage as a colored grid"
+ },
+ {
+  "name": "copy",
+  "description": "Copy the last assistant response to the clipboard"
+ },
+ {
+  "name": "cost",
+  "description": "Alias for /usage"
+ },
+ {
+  "name": "dataviz",
+  "description": "Design guidance for charts, graphs, and dashboards"
+ },
+ {
+  "name": "debug",
+  "description": "Enable debug logging and troubleshoot issues from the session log"
+ },
+ {
+  "name": "deep-research",
+  "description": "Fan out web searches and synthesize a cited report"
+ },
+ {
+  "name": "design",
+  "description": "Draft UI mockups and posters as artboards on a Claude Design canvas"
+ },
+ {
+  "name": "design-sync",
+  "description": "Publish your repo's React design system to claude.ai"
+ },
+ {
+  "name": "desktop",
+  "description": "Continue the current session in the Claude Code Desktop app",
+  "aliases": [
+   "app"
+  ]
+ },
+ {
+  "name": "diff",
+  "description": "Review changes in your working tree, including Claude's edits"
+ },
+ {
+  "name": "doctor",
+  "description": "Run a setup checkup that diagnoses problems and can fix them",
+  "aliases": [
+   "checkup"
+  ]
+ },
+ {
+  "name": "effort",
+  "description": "Set the effort level, or show it with status"
+ },
+ {
+  "name": "eval-builder",
+  "description": "Test /code-review on past bugs or test a Claude Approvals classifier"
+ },
+ {
+  "name": "exit",
+  "description": "Exit the CLI",
+  "aliases": [
+   "quit"
+  ]
+ },
+ {
+  "name": "export",
+  "description": "Export the current conversation as plain text"
+ },
+ {
+  "name": "fast",
+  "description": "Toggle fast mode on or off"
+ },
+ {
+  "name": "feedback",
+  "description": "Send product feedback about Claude Code"
+ },
+ {
+  "name": "fewer-permission-prompts",
+  "description": "Add a read-only allowlist to reduce permission prompts"
+ },
+ {
+  "name": "focus",
+  "description": "Toggle the focus view showing last prompt, tool summary, and final response"
+ },
+ {
+  "name": "fork",
+  "description": "Copy the conversation into a new background session"
+ },
+ {
+  "name": "goal",
+  "description": "Set a goal that Claude keeps working toward across turns"
+ },
+ {
+  "name": "heapdump",
+  "description": "Write a heap snapshot and memory breakdown for diagnosing high memory use"
+ },
+ {
+  "name": "help",
+  "description": "Show help and available commands"
+ },
+ {
+  "name": "hooks",
+  "description": "View hook configurations"
+ },
+ {
+  "name": "ide",
+  "description": "Manage IDE integrations and show status"
+ },
+ {
+  "name": "import",
+  "description": "Bring configuration in from OpenAI Codex, Gemini CLI, or Cursor"
+ },
+ {
+  "name": "init",
+  "description": "Initialize the project with a CLAUDE.md guide"
+ },
+ {
+  "name": "insights",
+  "description": "Generate an HTML report analyzing your recent sessions on this machine"
+ },
+ {
+  "name": "install-github-app",
+  "description": "Install the Claude GitHub App for a repository"
+ },
+ {
+  "name": "install-slack-app",
+  "description": "Install the Claude Slack app"
+ },
+ {
+  "name": "keybindings",
+  "description": "Open your keyboard shortcuts file"
+ },
+ {
+  "name": "list-agents",
+  "description": "List subagents, teammates, and sessions Claude can message",
+  "aliases": [
+   "peers"
+  ]
+ },
+ {
+  "name": "login",
+  "description": "Sign in to your Anthropic account"
+ },
+ {
+  "name": "logout",
+  "description": "Sign out from your Anthropic account"
+ },
+ {
+  "name": "loop",
+  "description": "Run a prompt repeatedly while the session stays open",
+  "aliases": [
+   "proactive"
+  ]
+ },
+ {
+  "name": "mcp",
+  "description": "Manage MCP server connections and OAuth authentication"
+ },
+ {
+  "name": "memory",
+  "description": "Edit CLAUDE.md files and manage auto memory"
+ },
+ {
+  "name": "mobile",
+  "description": "Show a QR code to download the Claude mobile app",
+  "aliases": [
+   "ios",
+   "android"
+  ]
+ },
+ {
+  "name": "model",
+  "description": "Switch the AI model and save it as your default"
+ },
+ {
+  "name": "motion",
+  "description": "Make an animation as a Claude Motion artifact"
+ },
+ {
+  "name": "notifications",
+  "description": "List this session's notifications"
+ },
+ {
+  "name": "output-style",
+  "description": "List output styles or switch to one"
+ },
+ {
+  "name": "passes",
+  "description": "Share a free week of Claude Code with friends"
+ },
+ {
+  "name": "permissions",
+  "description": "Manage allow, ask, and deny rules for tool permissions",
+  "aliases": [
+   "allowed-tools"
+  ]
+ },
+ {
+  "name": "plan",
+  "description": "Have Claude write a plan before it starts the work"
+ },
+ {
+  "name": "plugin",
+  "description": "Manage Claude Code plugins"
+ },
+ {
+  "name": "plugin-authoring",
+  "description": "Load the reference for writing a mod"
+ },
+ {
+  "name": "powerup",
+  "description": "Discover Claude Code features through quick interactive lessons"
+ },
+ {
+  "name": "privacy-settings",
+  "description": "View and update your privacy settings"
+ },
+ {
+  "name": "project",
+  "description": "Set the claude.ai Project for this session's usage reports"
+ },
+ {
+  "name": "radio",
+  "description": "Open Claude FM lo-fi radio in your browser"
+ },
+ {
+  "name": "rate-limit-options",
+  "description": "Show ways to keep working when a claude.ai usage limit blocks a request"
+ },
+ {
+  "name": "recap",
+  "description": "Generate a one-line summary of the current session on demand"
+ },
+ {
+  "name": "reload-plugins",
+  "description": "Reload active plugins to apply pending changes without restarting"
+ },
+ {
+  "name": "reload-skills",
+  "description": "Re-scan skill and command directories for changes made on disk"
+ },
+ {
+  "name": "remote-control",
+  "description": "Make this session available for Remote Control from claude.ai",
+  "aliases": [
+   "rc"
+  ]
+ },
+ {
+  "name": "remote-env",
+  "description": "Choose the default cloud environment for cloud sessions started from the CLI"
+ },
+ {
+  "name": "rename",
+  "description": "Rename the current session and show the name on the prompt bar"
+ },
+ {
+  "name": "restart",
+  "description": "Restart Claude Code and resume the session to apply an installed update",
+  "aliases": [
+   "update"
+  ]
+ },
+ {
+  "name": "resume",
+  "description": "Resume a conversation by ID or name, or open the session picker",
+  "aliases": [
+   "continue"
+  ]
+ },
+ {
+  "name": "review",
+  "description": "Alias of /code-review"
+ },
+ {
+  "name": "rewind",
+  "description": "Rewind the conversation and/or code to a previous point",
+  "aliases": [
+   "checkpoint",
+   "undo"
+  ]
+ },
+ {
+  "name": "run",
+  "description": "Launch and drive your project's app to see a change working"
+ },
+ {
+  "name": "run-skill-generator",
+  "description": "Teach /run and /verify how to build and launch your project's app"
+ },
+ {
+  "name": "sandbox",
+  "description": "Toggle sandbox mode"
+ },
+ {
+  "name": "schedule",
+  "description": "Create, update, list, or run cloud scheduled tasks",
+  "aliases": [
+   "routines"
+  ]
+ },
+ {
+  "name": "scroll-speed",
+  "description": "Adjust mouse wheel scroll speed interactively"
+ },
+ {
+  "name": "security-review",
+  "description": "Analyze the current branch's changes for security vulnerabilities"
+ },
+ {
+  "name": "setup-bedrock",
+  "description": "Configure Amazon Bedrock authentication, region, and model pins"
+ },
+ {
+  "name": "setup-vertex",
+  "description": "Configure Google Cloud's Agent Platform authentication, project, and region"
+ },
+ {
+  "name": "ship",
+  "description": "Commit and push, open a PR, then review the change"
+ },
+ {
+  "name": "simplify",
+  "description": "Review changed code for cleanup opportunities and apply the fixes"
+ },
+ {
+  "name": "skill-doctor",
+  "description": "Show what each skill costs in context and how often it is used"
+ },
+ {
+  "name": "skills",
+  "description": "List available skills"
+ },
+ {
+  "name": "slides",
+  "description": "Make a presentation as a Claude Slides artifact from your brief"
+ },
+ {
+  "name": "stats",
+  "description": "Alias for /usage, opening on the Stats tab"
+ },
+ {
+  "name": "status",
+  "description": "Open the Settings interface on the Status tab"
+ },
+ {
+  "name": "statusline",
+  "description": "Configure Claude Code's status line"
+ },
+ {
+  "name": "steward",
+  "description": "Watch your open PR and push fixes for review feedback and failing checks",
+  "aliases": [
+   "ship:steward"
+  ]
+ },
+ {
+  "name": "stickers",
+  "description": "Check Claude Code sticker availability"
+ },
+ {
+  "name": "stop",
+  "description": "Stop the background session you are attached to"
+ },
+ {
+  "name": "subtask",
+  "description": "Spawn a forked subagent that works on a task while you keep working"
+ },
+ {
+  "name": "tags",
+  "description": "Choose up to five admin tags for this session's usage reports"
+ },
+ {
+  "name": "tasks",
+  "description": "View and manage background work in the current session",
+  "aliases": [
+   "bashes"
+  ]
+ },
+ {
+  "name": "team-onboarding",
+  "description": "Generate a team onboarding guide from your usage history"
+ },
+ {
+  "name": "teleport",
+  "description": "Pull a cloud session into this terminal",
+  "aliases": [
+   "tp"
+  ]
+ },
+ {
+  "name": "terminal-setup",
+  "description": "Install a Shift+Enter keybinding for newlines in supported terminals"
+ },
+ {
+  "name": "theme",
+  "description": "Change the color theme"
+ },
+ {
+  "name": "tui",
+  "description": "Set the terminal UI renderer and relaunch into it"
+ },
+ {
+  "name": "ultrareview",
+  "description": "Run a deep, multi-agent code review in a cloud sandbox"
+ },
+ {
+  "name": "update-config",
+  "description": "Describe a settings change and Claude edits the matching settings.json"
+ },
+ {
+  "name": "upgrade",
+  "description": "Open the upgrade page to switch to a higher plan tier"
+ },
+ {
+  "name": "usage",
+  "description": "Show session cost, plan usage limits, and activity stats",
+  "aliases": [
+   "cost",
+   "stats"
+  ]
+ },
+ {
+  "name": "usage-credits",
+  "description": "Configure usage credits, or request them from your admin, at a limit"
+ },
+ {
+  "name": "verify",
+  "description": "Confirm a code change works by building and running the app"
+ },
+ {
+  "name": "voice",
+  "description": "Toggle voice dictation"
+ },
+ {
+  "name": "web-setup",
+  "description": "Connect your GitHub account for cloud sessions using local gh credentials"
+ },
+ {
+  "name": "whiteboard",
+  "description": "Make a whiteboard as a Claude Whiteboards artifact from your brief"
+ },
+ {
+  "name": "workflow-authoring",
+  "description": "Load the reference for writing dynamic workflow scripts"
+ },
+ {
+  "name": "workflows",
+  "description": "Open the workflow progress view to watch, pause, resume, or save workflows"
+ }
+]

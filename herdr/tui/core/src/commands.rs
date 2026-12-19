@@ -40,6 +40,124 @@ pub fn describe_in(id: &str, home: &str, cwd: &str, commands: &mut [Value]) {
     }
 }
 
+/// The commands agent `id` has built in, as its own completion menu lists them: `[{name, description, aliases?}]`.
+/// Kept as data beside this file, from the agent's documented list; an agent with none listed has none here.
+const BUILT_IN: &[(&str, &str)] = &[("claude", include_str!("commands/claude.json"))];
+
+/// The patterns of plugin files: the listing reads the plugins Claude Code installed and enabled instead, by name.
+const PLUGIN_FILES: &str = "/.claude/plugins/";
+
+/// Where Claude Code records the plugins it installed: `{plugins: {"name@marketplace": [{scope, installPath,
+/// projectPath?}]}}`.
+const INSTALLED_PLUGINS: &str = ".claude/plugins/installed_plugins.json";
+
+/// The settings files whose `enabledPlugins` turn a plugin on or off, later ones over earlier ones.
+const PLUGIN_SETTINGS: &[&str] = &["{home}/.claude/settings.json", "{cwd}/.claude/settings.json", "{cwd}/.claude/settings.local.json"];
+
+/// A plugin's manifest, under its install folder: its `name` is what its commands are named under.
+const PLUGIN_MANIFEST: &str = ".claude-plugin/plugin.json";
+
+/// A plugin's own commands and skills, under its install folder.
+const PLUGIN_COMMANDS: &[&str] = &["commands/*.md", "skills/*/SKILL.md"];
+
+/// How long a listing is kept before the files are read again: the chat asks on every redraw.
+const LISTED_FOR: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Every command agent `id` offers in `cwd`, for a chat that has no menu of the agent's own to read: its built-in ones,
+/// then the person's, the project's and the installed plugins' commands and skills, each `{name, description,
+/// aliases?}`, one per name (a person's own file over a built-in), by name.
+pub fn listed(id: &str, cwd: &str) -> Vec<Value> {
+    type Listed = HashMap<(String, String), (std::time::Instant, Vec<Value>)>;
+    static LISTED: Mutex<Option<Listed>> = Mutex::new(None);
+    let key = (id.to_string(), cwd.to_string());
+    if let Some((at, list)) = LISTED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|l| l.get(&key))
+        && at.elapsed() < LISTED_FOR
+    {
+        return list.clone();
+    }
+    let list = listed_in(id, &crate::files::home().to_string_lossy(), cwd);
+    let mut cache = LISTED.lock().unwrap_or_else(|e| e.into_inner());
+    let cache = cache.get_or_insert_with(HashMap::new);
+    if cache.len() > 64 {
+        cache.clear();
+    }
+    cache.insert(key, (std::time::Instant::now(), list.clone()));
+    list
+}
+
+/// `listed` with the home folder given, read now.
+pub fn listed_in(id: &str, home: &str, cwd: &str) -> Vec<Value> {
+    let own = crate::agent::get(id).map(|a| a.id).unwrap_or_else(|| id.to_string());
+    let mut by_name: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
+    if let Some((_, json)) = BUILT_IN.iter().find(|(a, _)| *a == own) {
+        for c in serde_json::from_str::<Vec<Value>>(json).unwrap_or_default() {
+            if let Some(name) = c["name"].as_str() {
+                by_name.insert(name.to_string(), c.clone());
+            }
+        }
+    }
+    let mut add = |name: String, description: String| {
+        if !name.is_empty() {
+            by_name.insert(name.clone(), serde_json::json!({"name": name, "description": description}));
+        }
+    };
+    for pattern in crate::agent::command_files(id).into_iter().filter(|p| !p.contains(PLUGIN_FILES)) {
+        let pattern = pattern.replace("{home}", home).replace("{cwd}", cwd);
+        for path in matching(&pattern) {
+            if let Some((name, description)) = described(&path, &pattern) {
+                add(name, description);
+            }
+        }
+    }
+    if own == "claude" {
+        for (plugin, root) in enabled_plugins(home, cwd) {
+            for files in PLUGIN_COMMANDS {
+                let pattern = Path::new(&root).join(files).to_string_lossy().into_owned();
+                for path in matching(&pattern) {
+                    if let Some((name, description)) = described(&path, &pattern) {
+                        add(format!("{plugin}:{name}"), description);
+                    }
+                }
+            }
+        }
+    }
+    by_name.into_values().collect()
+}
+
+/// The plugins Claude Code installed for `cwd` and has on, each `(name, install folder)`: a user's install anywhere, a
+/// project's only in or under its folder; one its settings turn off is left out, one they do not name is on.
+fn enabled_plugins(home: &str, cwd: &str) -> Vec<(String, String)> {
+    let read = |path: String| std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null);
+    let mut on: HashMap<String, bool> = HashMap::new();
+    for file in PLUGIN_SETTINGS {
+        let settings = read(file.replace("{home}", home).replace("{cwd}", cwd));
+        for (key, value) in settings["enabledPlugins"].as_object().into_iter().flatten() {
+            if let Some(v) = value.as_bool() {
+                on.insert(key.clone(), v);
+            }
+        }
+    }
+    let installed = read(Path::new(home).join(INSTALLED_PLUGINS).to_string_lossy().into_owned());
+    let mut out = Vec::new();
+    for (key, installs) in installed["plugins"].as_object().into_iter().flatten() {
+        if on.get(key) == Some(&false) {
+            continue;
+        }
+        let fallback = key.split('@').next().unwrap_or(key).to_string();
+        let here = installs.as_array().into_iter().flatten().find(|i| match i["projectPath"].as_str() {
+            Some(project) if i["scope"].as_str() != Some("user") => Path::new(cwd).starts_with(project),
+            _ => true,
+        });
+        if let Some(root) = here.and_then(|i| i["installPath"].as_str()) {
+            // The manifest's name over the marketplace entry's, as Claude Code names a plugin's commands.
+            let manifest = read(Path::new(root).join(PLUGIN_MANIFEST).to_string_lossy().into_owned());
+            let name = manifest["name"].as_str().filter(|n| !n.is_empty()).map(str::to_string).unwrap_or(fallback);
+            out.push((name, root.to_string()));
+        }
+    }
+    out
+}
+
 /// The files a pattern names: `*` one name, `**` any folders, in a fixed prefix.
 fn matching(pattern: &str) -> Vec<PathBuf> {
     let parts: Vec<String> = Path::new(pattern).components().map(|p| p.as_os_str().to_string_lossy().into_owned()).collect();
@@ -169,6 +287,56 @@ fn description_in(text: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_listing_has_the_built_in_commands_then_the_person_s_and_the_installed_plugins_skills_by_name() {
+        let home = tempfile::tempdir().unwrap();
+        let cwd = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let write = |path: std::path::PathBuf, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(h.join(".claude/skills/crew/SKILL.md"), "---\ndescription: Split a task across helpers\n---\n");
+        write(h.join(".claude/commands/copy.md"), "My own copy\n");
+        write(cwd.path().join(".claude/commands/deploy.md"), "Deploy it\n");
+        // Installed and on, in a folder named by its commit; installed and turned off; in a marketplace only.
+        let tools = h.join(".claude/plugins/cache/market/tools/3aff66a9d9c7");
+        write(tools.join("skills/ship/SKILL.md"), "---\ndescription: Ship\n---\n");
+        write(tools.join("commands/tidy.md"), "Tidy up\n");
+        let renamed = h.join(".claude/plugins/cache/market/entry/1.0.0");
+        write(renamed.join(".claude-plugin/plugin.json"), r#"{"name": "kit"}"#);
+        write(renamed.join("skills/make/SKILL.md"), "---\ndescription: Make\n---\n");
+        let off = h.join(".claude/plugins/cache/market/mem/1.0.0");
+        write(off.join("skills/recall/SKILL.md"), "---\ndescription: Off\n---\n");
+        write(h.join(".claude/plugins/marketplaces/market/plugins/other/skills/nope/SKILL.md"), "---\ndescription: Not installed\n---\n");
+        let elsewhere = h.join(".claude/plugins/cache/market/proj/1.0.0");
+        write(elsewhere.join("skills/theirs/SKILL.md"), "---\ndescription: Another project's\n---\n");
+        let installs = json!({"version": 2, "plugins": {
+            "tools@market": [{"scope": "user", "installPath": tools}],
+            "mem@market": [{"scope": "user", "installPath": off}],
+            "entry@market": [{"scope": "user", "installPath": renamed}],
+            "proj@market": [{"scope": "project", "projectPath": "/elsewhere", "installPath": elsewhere}],
+        }});
+        write(h.join(".claude/plugins/installed_plugins.json"), &installs.to_string());
+        write(h.join(".claude/settings.json"), &json!({"enabledPlugins": {"mem@market": false, "tools@market": true}}).to_string());
+        let list = listed_in("claude", &h.to_string_lossy(), &cwd.path().to_string_lossy());
+        let names: Vec<&str> = list.iter().filter_map(|c| c["name"].as_str()).collect();
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        assert_eq!(names, sorted, "by name");
+        for want in ["clear", "compact", "crew", "deploy", "tools:ship", "tools:tidy", "kit:make"] {
+            assert!(names.contains(&want), "{want} in {names:?}");
+        }
+        assert!(!names.iter().any(|n| n.ends_with("nope")), "a marketplace's plugin that is not installed is not offered");
+        assert!(!names.iter().any(|n| n.ends_with("recall")), "a plugin the settings turn off is not offered");
+        assert!(!names.iter().any(|n| n.ends_with("theirs")), "another project's plugin is not offered here");
+        let copy = list.iter().find(|c| c["name"] == "copy").unwrap();
+        assert_eq!(copy["description"], "My own copy", "the person's own command over the built-in one");
+        let clear = list.iter().find(|c| c["name"] == "clear").unwrap();
+        assert_eq!(clear["aliases"], json!(["reset", "new"]));
+        assert!(listed_in("nobody", &h.to_string_lossy(), "").is_empty(), "an agent cockpit does not know has none");
+    }
 
     #[test]
     fn descriptions_come_from_the_files_the_agent_reads() {
