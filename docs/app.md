@@ -552,7 +552,12 @@ before it (`chat.js earlier`), as a driven session's `session` view does. `sessi
 (`[{path, name, branch, branches}]`, the repositories the agent works in, the latest first), `mode`, `focus`, `switch`
 (whether its mode and focus can be set from the chat), and what its terminal shows now: `task` and `detail` (the step
 above its spinner while it works), `dialog` (what a command opened there, see below), `menu` (its own completion of the
-`/` command the chat typed into it: `{items: [{label, hint}], selected}`) and `input` (what its box holds). The chat
+`/` command the chat typed into it: `{items: [{label, hint}], selected}`), `input` (what its box holds) and `commands`
+(`[{name, description, aliases?}]`, what its agent offers: its built-in commands, kept as data in
+`core/src/commands/<agent>.json` from the agent's documented list, then the person's and the project's commands and
+skills read from disk, and those of the plugins Claude Code installed (`~/.claude/plugins/installed_plugins.json`, a
+project's install only in its folder) and has on (`enabledPlugins` in the settings), named `<plugin>:<name>`; read again
+at most every 15 s). The chat
 subscribes to the view twice with `pick`: `agent, session, question, more, next, tasks` move while a turn runs and come
 without the messages, which come with `cursor` only when the transcript did, so a step read every 2 s never re-sends
 400 messages (the hub builds the view once for both). The row is built alone (`gui::row_of`), the transcript's path
@@ -601,7 +606,11 @@ in the chat go to the terminal (`agents keys`).
 **A `/` command for a terminal agent** is mirrored: a beat after each key the chat types the box's text into the
 agent's own box (`agents type`), the agent's completion menu comes back as the hints (`session.menu`, the row its
 cursor is on marked; Tab, ↑ and ↓ move it there, a click moves and completes), ⏎ runs the command there and empties
-the box (its dialog then comes back as above), ⎋ empties both boxes. A driven session has no terminal: its commands
+the box (its dialog then comes back as above), ⎋ empties both boxes. Until its menu is read (and where it never is: a
+busy terminal, a box holding words cockpit did not type), the hints are `session.commands` whose name, or an alias
+(shown as `(reset)`), starts with what is typed, the built-in ones first: eight show at a time, ↑ and ↓ pick one and
+scroll the rest into view (up to sixty kept), Tab or ⏎ puts it in the box, and ⏎
+on a command typed out in full sends it. A driven session has no terminal: its commands
 go as words through the queue, except what its table routes (`DRIVEN_SLASH` in `core/src/agent.rs`): `/model X`,
 `/effort X` and `/fast on|off` become the session's own setting, and `/resume`, `/config`, `/login`… are refused with
 the way out (hand the session over to a terminal). Its commands' descriptions come from the files its agent reads
