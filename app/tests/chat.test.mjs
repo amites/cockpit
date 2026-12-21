@@ -893,3 +893,18 @@ test("an agent on another machine says where it runs, a remote desk's and this m
   assert.equal(chat.elsewhere({ terminal: "app:t7" }), null);
   assert.equal(chat.elsewhere(null), null);
 });
+
+test("a view the subject shows opens in the side panel when it is new or rewritten, never on the first look", async () => {
+  const { chat } = await fixture();
+  const docs = [{ name: "plan", title: "Plan", at: 2 }, { name: "quota", title: "Quota", at: 1 }];
+  const first = chat.documentToOpen(undefined, docs);
+  assert.equal(first.open, null, "what was shown before the chat looked stays put");
+  assert.equal(chat.documentToOpen(first.mark, docs).open, null, "nothing changed, nothing opens");
+  assert.equal(chat.documentToOpen(first.mark, [{ name: "plan", title: "Plan", at: 3 }, docs[1]]).open, "plan", "a rewrite opens it again");
+  assert.equal(chat.documentToOpen(first.mark, [{ name: "chart", at: 4 }, ...docs]).open, "chart", "a new view opens");
+  assert.equal(chat.documentToOpen(null, docs).open, "plan", "the first view of a subject that had none opens");
+  const none = chat.documentToOpen(undefined, undefined);
+  assert.equal(none.mark, null);
+  assert.equal(none.open, null);
+  assert.equal(chat.documentToOpen(first.mark, []).open, null, "views going away open nothing");
+});
