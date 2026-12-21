@@ -62,7 +62,7 @@ fn an_answer_reaches_the_ask_it_names_and_a_stale_one_is_refused() {
     cockpit_core::files::write(&show.join("deploy-plan.json"), &view).unwrap();
     let rows = cockpit_agents::gui::view(&serde_json::json!({}), &|_| Value::Null);
     let row = rows["agents"].as_array().unwrap().iter().find(|r| r["terminal"] == key.as_str()).cloned().unwrap();
-    assert_eq!(row["documents"], serde_json::json!([{"name": "deploy-plan", "title": "Deploy plan"}]));
+    assert_eq!(row["documents"], serde_json::json!([{"name": "deploy-plan", "title": "Deploy plan", "at": now}]));
 
     // Two asks at once: each has its own id, and each is answered on its own.
     session::send(&key, "ask both").unwrap();

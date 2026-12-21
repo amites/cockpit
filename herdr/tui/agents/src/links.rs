@@ -265,7 +265,7 @@ pub fn shown() -> Vec<Value> {
     cache.iter().map(|(n, (_, s))| json!({"name": n, "terminal": s["terminal"], "title": s["title"], "at": s["at"], "placement": s["placement"]})).collect()
 }
 
-/// The views of `shown` a terminal's session showed this week, newest first: name and title. A view names its terminal
+/// The views of `shown` a terminal's session showed this week, newest first: name, title and when it was last written. A view names its terminal
 /// by any of `ids` (the Herdr app's address or the row's handle).
 pub fn documents(shown: &[Value], ids: &[&str]) -> Vec<Value> {
     let now = cockpit_core::seen::now_ms() as f64;
@@ -274,7 +274,7 @@ pub fn documents(shown: &[Value], ids: &[&str]) -> Vec<Value> {
         .filter(|s| s["terminal"].as_str().is_some_and(|t| ids.contains(&t)) && s["placement"] != "browser" && now - s["at"].as_f64().unwrap_or(0.0) <= KEEP_MS)
         .collect();
     mine.sort_by(|a, b| b["at"].as_f64().unwrap_or(0.0).total_cmp(&a["at"].as_f64().unwrap_or(0.0)));
-    mine.into_iter().map(|s| json!({"name": s["name"], "title": s["title"]})).collect()
+    mine.into_iter().map(|s| json!({"name": s["name"], "title": s["title"], "at": s["at"]})).collect()
 }
 
 #[cfg(test)]
@@ -292,7 +292,9 @@ mod tests {
             json!({"name": "theirs", "terminal": "app:t2", "title": "Theirs", "at": now, "placement": "right"}),
         ];
         let mine = documents(&shown, &["w1:p1", "app:t1"]);
-        assert_eq!(mine, [json!({"name": "plan", "title": "Plan"}), json!({"name": "quota-chart", "title": "Quota use"})]);
+        let named: Vec<_> = mine.iter().map(|d| json!({"name": d["name"], "title": d["title"]})).collect();
+        assert_eq!(named, [json!({"name": "plan", "title": "Plan"}), json!({"name": "quota-chart", "title": "Quota use"})]);
+        assert_eq!(mine[0]["at"], json!(now - 1_000.0), "each carries when it was written, so a rewrite reads as new");
     }
 
     #[test]

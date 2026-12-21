@@ -16,8 +16,8 @@ import { take, testKeys } from "./person.js";
 import { openUrl } from "./hub.js";
 import { openPanel } from "./status.js";
 import { AgentsModel, QuestionCard, DialogCard, UndoRow, oneTimeKey, pendView } from "./agentsui.js";
-import { inFront, windowHidden } from "./front.js";
-import { CHAT_SUBJECT, CHAT_PIN, CHAT_ASK, pinChat, frontAgent } from "./screens.js";
+import { inFront, windowHidden, shownScreen } from "./front.js";
+import { CHAT_SUBJECT, CHAT_PIN, CHAT_ASK, pinChat, frontAgent, layoutName } from "./screens.js";
 import { childTerminals } from "./fleet.js";
 import { followInReview } from "./review.js";
 import { showWhere, markdownBox } from "./projects.js";
@@ -40,6 +40,21 @@ import { NEXT_KEYS, NextSteps, nextKey, nextShown } from "./next-steps.js";
 
 /** The subject of a start box the palette opened: no agent, the box is Start work. */
 const BLANK = "start:";
+
+/** The reading layout, whose work area keeps the tab's panes behind the conversation, and its conversation screen. */
+const READING = "cockpit-chat";
+const CHAT_SCREEN = "chat";
+
+/**
+ * The view a subject's documents (newest first, `{name, at}`) call to open in the side panel, given the mark of the last
+ * look: the newest one, when it is new or rewritten since. The first look (`before` undefined) opens nothing, so what
+ * was shown before the chat looked stays put. Answers `{mark, open}`, `open` a view's name or null.
+ */
+export function documentToOpen(before, docs) {
+  const top = Array.isArray(docs) ? docs[0] : null;
+  const mark = top?.name ? `${top.name}@${top.at ?? ""}` : null;
+  return { mark, open: before !== undefined && mark !== null && mark !== before ? top.name : null };
+}
 
 /** What the mode chip wears for a mode its agent's `picks.modes` do not name: shown as the agent reports it. */
 const UNKNOWN_MODE = (id) => ({ id, label: id || "Mode", icon: "shield-check", loud: false });
@@ -493,6 +508,7 @@ export default class Chat {
         else if (this.driven(want) !== this.watchedDriven) this.watch(want, cx, true);
         // The side panel catches up with a subject the chat took while the other layout showed.
         else panelFollows(this.target);
+        this.showNewDocument();
         this.inFrontNow(cx);
         this.asked(cx);
         this.keepBox();
@@ -2929,6 +2945,24 @@ export default class Chat {
       return several ? el.child(div().child(String(items.length))) : el;
     };
     return links.map(one);
+  }
+
+  /**
+   * A view the subject shows (the `show` tool) splits a pane into its tab, which the reading layout keeps behind the
+   * conversation: the side panel opens on it instead, as soon as it is written or rewritten, while the chat is in front.
+   */
+  showNewDocument() {
+    if (layoutName() !== READING || shownScreen() !== CHAT_SCREEN) return;
+    const subject = this.target;
+    if (!subject || subject === BLANK) return;
+    const marks = (this.docMarks ??= new Map());
+    const { mark, open } = documentToOpen(marks.get(subject), this.value?.agent?.documents);
+    if (this.value?.agent) marks.set(subject, mark);
+    if (!open) return;
+    const row = this.row();
+    if (row) pendView(row, open);
+    openPanel("show");
+    run(`cockpit.show:go:${open}`);
   }
 
   /** The views this agent showed beside itself, opened in the side panel. */
