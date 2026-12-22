@@ -27,22 +27,52 @@ export function syntaxColors(t = theme()) {
 /** A message's words split on fences, so code is drawn in a box of its own: Herdr's Markdown draws it square. */
 export function segments(text) {
   const out = [];
-  const fence = /```([^\n`]*)\n([\s\S]*?)```/g;
   let last = 0;
-  let m;
-  while ((m = fence.exec(text))) {
-    if (m.index > last) out.push({ code: false, text: text.slice(last, m.index) });
-    out.push({ code: true, lang: m[1].trim(), text: m[2] });
-    last = fence.lastIndex;
+  let at = 0;
+  while (at <= text.length) {
+    const nl = text.indexOf("\n", at);
+    const lineEnd = nl < 0 ? text.length : nl;
+    const open = FENCE.exec(text.slice(at, lineEnd).replace(/\r$/, ""));
+    // A fence opens a line, under a list item as far in as it is; its info string never holds a backtick (CommonMark).
+    if (!open || nl < 0 || (open[2][0] === "`" && open[3].includes("`"))) {
+      if (nl < 0) break;
+      at = nl + 1;
+      continue;
+    }
+    const [, indent, mark, info] = open;
+    if (at > last) out.push({ code: false, text: text.slice(last, at) });
+    const body = nl + 1;
+    const close = closing(text, body, mark);
+    out.push({ code: true, lang: info.trim().split(/\s+/)[0] ?? "", text: dedent(text.slice(body, close ? close.start : text.length), indent.length) });
+    // A fence still being written is code already, up to where the words stop.
+    if (!close) return out.filter((s) => s.text.trim() !== "");
+    last = at = close.end;
+    if (text[at] === "\n") at++;
   }
-  // A fence still being written is code already, up to where the words stop.
-  const rest = text.slice(last);
-  const open = /```([^\n`]*)\n/.exec(rest);
-  if (open) {
-    out.push({ code: false, text: rest.slice(0, open.index) });
-    out.push({ code: true, lang: open[1].trim(), text: rest.slice(open.index + open[0].length) });
-  } else if (rest) out.push({ code: false, text: rest });
+  if (last < text.length) out.push({ code: false, text: text.slice(last) });
   return out.filter((s) => s.text.trim() !== "");
+}
+
+/** A fence line: its indent, its run of three or more backticks or tildes, and the info string after it. */
+const FENCE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+
+/** The line closing a fence opened with `mark`, from `from` on: as long a run of the same character, alone on its line. */
+function closing(text, from, mark) {
+  const close = new RegExp(`^[ \\t]*\\${mark[0]}{${mark.length},}[ \\t]*$`);
+  let at = from;
+  for (;;) {
+    const nl = text.indexOf("\n", at);
+    const end = nl < 0 ? text.length : nl;
+    if (close.test(text.slice(at, end).replace(/\r$/, ""))) return { start: at, end };
+    if (nl < 0) return null;
+    at = nl + 1;
+  }
+}
+
+/** A fence's lines with its own indent taken off, as CommonMark does for a fence under a list item. */
+function dedent(code, by) {
+  if (!by) return code;
+  return code.replace(/^[ \t]+/gm, (ws) => ws.slice(Math.min(by, ws.length)));
 }
 
 /** Text size and line height of a code block, in pixels. */

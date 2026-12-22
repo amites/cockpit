@@ -169,3 +169,63 @@ test("ending a list of CRLF lines keeps CRLF", () => {
   const text = "- a\r\n- \n";
   assert.equal(apply(text, shiftEnter(text, text.length)).text, "- a\r\n\r\n");
 });
+
+/** ⇧⏎ at the end of `line` in a code editor: its new line carries `indent` over, then the list edit runs. */
+function editorShift(text, indent) {
+  const after = `${text}\n${indent}`;
+  assert.equal(newLineAt(text, after, after.length), true, "the editor's new line and its indent read as one new line");
+  const edit = shiftEnter(after, after.length);
+  return edit ? apply(after, edit) : { text: after, cursor: after.length };
+}
+
+test("⇧⏎ in the Markdown box, whose new line keeps the line's indent, still continues an indented list", () => {
+  assert.deepEqual(editorShift(" - foo", " "), { text: " - foo\n - ", cursor: 10 });
+  assert.equal(editorShift("  - foo", "  ").text, "  - foo\n  - ");
+  assert.equal(editorShift(" 1. foo", " ").text, " 1. foo\n 2. ");
+  assert.equal(editorShift("- [ ] foo", "").text, "- [ ] foo\n- [ ] ", "a task carries on as an open task");
+});
+
+test("an indent the editor took from a deeper line below goes: the next item is at the item's own level", () => {
+  const text = "- a\n  - b";
+  const after = "- a\n  \n  - b";
+  assert.equal(newLineAt(text, after, 6), true);
+  assert.deepEqual(apply(after, shiftEnter(after, 6)), { text: "- a\n- \n  - b", cursor: 6 });
+});
+
+test("⇧⏎ twice in the Markdown box lifts a sub-item and ends a top-level list, the carried indent taken out", () => {
+  assert.equal(editorShift("- a\n  - b\n  - ", "  ").text, "- a\n  - b\n- ");
+  assert.deepEqual(editorShift(" - a\n - ", " "), { text: " - a\n\n", cursor: 6 });
+});
+
+test("a new line with an editor's indent is told apart from words typed after it", () => {
+  assert.equal(newLineAt(" - a", " - a\n ", 6), true);
+  assert.equal(newLineAt(" - a", " - a\n x", 7), false);
+  assert.equal(newLineAt(" - a", " - a\n - ", 8), false, "a marker the editor put in itself is not redone");
+});
+
+test("⇧⏎ after a quote quotes the next line, a list inside it carrying on, and an empty quote line ends it", () => {
+  assert.deepEqual(shift("> foo"), { text: "> foo\n> ", cursor: 8 });
+  assert.equal(shift(">> nested").text, ">> nested\n>> ");
+  assert.equal(shift("> - item").text, "> - item\n> - ");
+  assert.equal(shift("> 1. first").text, "> 1. first\n> 2. ");
+  assert.deepEqual(apply("> foo\n> \n", shiftEnter("> foo\n> \n", 9)), { text: "> foo\n\n", cursor: 7 }, "a blank line ends it, so the next words are not read into it");
+  assert.deepEqual(apply("> - a\n> - \n", shiftEnter("> - a\n> - \n", 11)), { text: "> - a\n> ", cursor: 8 }, "an empty item ends the list and stays in the quote");
+  assert.equal(editorShift("> foo", "").text, "> foo\n> ");
+});
+
+test("inside a fenced code block, ⇧⏎, spaces and ⇥ leave list-looking lines alone", () => {
+  const yaml = "```yaml\nsteps:\n  - run: ls";
+  assert.equal(shiftEnter(`${yaml}\n`, yaml.length + 1), null, "a YAML list in a fence is code");
+  assert.equal(shiftEnter("~~~\n> quoted\n", 13), null);
+  assert.equal(moveItem(`${yaml}\n  - b`, yaml.length + 3, NEST), null);
+  assert.equal(type("```\n- a\n- b", 8, " ").text, "```\n- a\n - b", "a space typed in a fence stays a space");
+  const closed = "```\ncode\n```\n- a";
+  assert.equal(shift(closed).text, `${closed}\n- `, "after the fence closes, lists carry on again");
+  assert.equal(shift("````\n```\n- a"), null, "a shorter fence does not close a longer one");
+});
+
+test("a line of backticks with a backtick after them is no fence, so lists after it carry on, as the message shows it", () => {
+  assert.equal(shift("```x```\n- a").text, "```x```\n- a\n- ");
+  assert.equal(shift("```a`b\n- a").text, "```a`b\n- a\n- ");
+  assert.equal(shift("~~~a`b\n- a"), null, "a tilde fence's info string may hold one");
+});

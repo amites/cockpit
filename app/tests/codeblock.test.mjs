@@ -77,3 +77,34 @@ test("code fences split a message, a fence still being written included", async 
     { code: true, lang: "sh", text: "mix test" },
   ]);
 });
+
+test("a fence opens only at the start of a line, under a list item as far in as it is, its indent taken off", async () => {
+  const { m } = await load();
+  const parts = (t) => JSON.parse(JSON.stringify(m.segments(t)));
+  assert.deepEqual(parts("1. Run:\n   ```sh\n   ls\n     -la\n   ```\n2. Done"), [
+    { code: false, text: "1. Run:\n" },
+    { code: true, lang: "sh", text: "ls\n  -la\n" },
+    { code: false, text: "\n2. Done" },
+  ], "the list goes on after the fence, the code keeps its own indent");
+  assert.deepEqual(parts("Wrap it in ```code``` like this"), [{ code: false, text: "Wrap it in ```code``` like this" }], "backticks inside a line are inline code, not a fence");
+  assert.deepEqual(parts("```js``` then\nmore"), [{ code: false, text: "```js``` then\nmore" }], "a backtick fence's info string never holds a backtick");
+});
+
+test("tilde fences and longer fences open and close as CommonMark says, a fence inside a longer one kept as code", async () => {
+  const { m } = await load();
+  const parts = (t) => JSON.parse(JSON.stringify(m.segments(t)));
+  assert.deepEqual(parts("~~~py\nx = 1\n~~~\nAfter"), [{ code: true, lang: "py", text: "x = 1\n" }, { code: false, text: "\nAfter" }]);
+  assert.deepEqual(parts("````md\n```js\nx\n```\n````\nAfter"), [{ code: true, lang: "md", text: "```js\nx\n```\n" }, { code: false, text: "\nAfter" }]);
+  assert.deepEqual(parts("~~~\n```\nstill code\n~~~"), [{ code: true, lang: "", text: "```\nstill code\n" }], "only the same character closes a fence");
+  assert.deepEqual(parts("```js title=\"a.js\"\nx\n```"), [{ code: true, lang: "js", text: "x\n" }], "the language is the info string's first word");
+});
+
+test("fences in CRLF text open and close, the line ends kept in the code, the closing line's \\r with it", async () => {
+  const { m } = await load();
+  const parts = JSON.parse(JSON.stringify(m.segments("Before\r\n```sh\r\nls\r\n```\r\nAfter")));
+  assert.deepEqual(parts, [
+    { code: false, text: "Before\r\n" },
+    { code: true, lang: "sh", text: "ls\r\n" },
+    { code: false, text: "\nAfter" },
+  ]);
+});
