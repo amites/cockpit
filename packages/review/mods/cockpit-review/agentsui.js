@@ -316,8 +316,6 @@ export class AgentsModel {
     const q = this.shown(row);
     const picked = q?.choices.find((c) => c.n === choice);
     if (!picked) return;
-    // A permission cockpit cannot show in full is answered in the agent's terminal: the hub says so in its own words.
-    if (q.terminal_only) return notify({ title: q.terminal_only, level: "info", timeout: 4000 });
     if (picked.free) return this.startReply(cx, row, choice);
     // A choice that runs every tool unasked asks in a step of its own, Cancel first: a second click is not a yes.
     if (unaskedChoice(q, picked)) return confirmUnasked(row.terminal, q, picked, "agents|unasked|");
@@ -326,7 +324,7 @@ export class AgentsModel {
       set.has(choice) ? set.delete(choice) : set.add(choice);
       return cx.notify();
     }
-    this.act(cx, "answer", answerPayload(row.terminal, q, { choice }, `${this.view}:${how}`), "answering");
+    this.act(cx, "answer", answerPayload(row.terminal, q, { choice, ...knowingly(q) }, `${this.view}:${how}`), "answering");
   }
 
   /** A multiple choice's ticks: what the screen shows until the person changes them here. */
@@ -436,7 +434,7 @@ export class AgentsModel {
       const q = row && this.shown(row);
       if (!q) return true;
       if ((q.asked ?? q.ask ?? "") !== found.asked) notify({ title: CHANGED, level: "info", timeout: 4000 });
-      else this.act(cx, "answer", answerPayload(row.terminal, q, { choice: found.n, confirm: true }, `${this.view}:confirm`), "answering");
+      else this.act(cx, "answer", answerPayload(row.terminal, q, { choice: found.n, confirm: true, ...knowingly(q) }, `${this.view}:confirm`), "answering");
       return true;
     }
     const row = this.row(terminal);
@@ -478,12 +476,20 @@ export class AgentsModel {
 // ---------------------------------------------------------------------------------------------------------------------
 // The question card
 
+/** What a card says over a permission part of which is off its agent's screen: its choices stay, and it can be read whole there. */
+export const CUT_NOTE = "Part of this is off its screen. Peek at its terminal to read it all before you answer.";
+/** The answer's word that it was picked beside that note: the hub takes no other answer to such a permission. */
+const ANYWAY = "anyway";
+
+/** What an answer to `q` adds when its card showed it cut, beside its choices: that it was picked knowing. */
+export const knowingly = (q) => (q?.terminal_only ? { [ANYWAY]: true } : {});
+
 /**
  * What a permission would allow (the command, the diff, the plan), in a box: its first lines always show, the rest
  * folds in a narrow card until its row is clicked. `cut` says its first lines are past the top of the agent's screen;
  * `markdown` draws it rendered (a plan), in a taller box.
  */
-export function AllowsBlock(id, text, { open = true, onToggle, cut = false, note = null, markdown = false } = {}) {
+export function AllowsBlock(id, text, { open = true, onToggle, cut = false, note = null, markdown = false, onPeek = null } = {}) {
   const k = tokens();
   // Nothing of it read: it says so, and its answer is the agent's terminal's.
   if (!text) cut = true;
@@ -516,7 +522,8 @@ export function AllowsBlock(id, text, { open = true, onToggle, cut = false, note
           .text_size(TEXT.xs)
           .text_color(k.warning)
           .child(Icon("triangle-alert", { size: 12 }))
-          .child(note || "Part of what it would run is off its screen: answer it in its terminal"),
+          .child(div().flex_1().min_w(0).child(onPeek ? CUT_NOTE : note || "Part of what it would run is off its screen: answer it in its terminal"))
+          .when(Boolean(onPeek), (e) => e.child(Button(`${id}-peek`, { label: "Peek", icon: "terminal", variant: "outline", size: "sm", tooltip: "Read its whole screen in its terminal", onClick: (_e, cx) => onPeek(cx) }))),
       ),
     )
     .when(Boolean(text), (e) => e.child(
@@ -951,10 +958,10 @@ export function QuestionCard(id, row, model, { wide = false, header, footer, foc
     )
     // A permission always shows what it would allow; a plan kept as a view is one line, read whole in the side panel.
     .when(Boolean(q.permission) && Boolean(q.view), (e) => e.child(PlanRow(`${id}-${named}`, q, () => openPlan(row, q.view))))
-    .when(Boolean(q.permission) && !q.view, (e) => e.child(AllowsBlock(`${id}-${named}`, q.preview, { open: opened, onToggle: toggle, cut: q.cut === true, note: q.terminal_only, markdown: q.markdown === true })))
+    .when(Boolean(q.permission) && !q.view, (e) => e.child(AllowsBlock(`${id}-${named}`, q.preview, { open: opened, onToggle: toggle, cut: q.cut === true, note: q.terminal_only, markdown: q.markdown === true, onPeek: q.terminal_only && row.address ? () => run("terminal.peek", { terminal: row.address }) : null })))
     .when(Boolean(q.preview) && !q.permission && wide, (e) => e.child(div().p(8).rounded(RADIUS.md).border_1().border_color(k.border).bg(k.background).child(Mono(q.preview, { color: k.foreground }))))
-    // One cockpit cannot show in full offers no choice here: it is answered in the agent's terminal (Go to the agent).
-    .when(q.choices.length > 0 && !q.terminal_only, (e) => e.child(v_flex().gap(1).children(q.choices.map(choice))))
+    // One cockpit cannot show in full keeps its choices under the note that says so, and its terminal a peek away.
+    .when(q.choices.length > 0, (e) => e.child(v_flex().gap(1).children(q.choices.map(choice))))
     .when(replying, (e) =>
       e.child(
         h_flex()

@@ -472,22 +472,29 @@ fn plan_of(live: &Live, facts: &Value) -> Option<(String, String)> {
 /// foreground, or one asked about before: its prompt stays cut.
 const FRESH_MS: u64 = 15_000;
 
-/// Shows in full a cut permission quoting a command taller than the screen, from the call its transcript leaves open
-/// (`prompt::Question::with_command`), its agent's table naming the tool and its arguments. Only when that call was
+/// Shows in full a cut permission taller than the screen, from the call its transcript leaves open: its agent's
+/// command as its table names it (`prompt::Question::with_command`), any other call as it would run
+/// (`prompt::Question::with_call`). Only when that call was
 /// written for this wait, which began at `since` (ms): at or before it, and at most FRESH_MS before it.
 fn whole_command(live: &Live, facts: &Value, since: u64, screen: &str, q: &mut Question) -> Option<()> {
     if !q.permission || !q.cut {
         return None;
     }
     let agent = cockpit_core::agent::of_program(&live.agent).or_else(|| cockpit_core::agent::of_program(&live.program))?;
-    let quotes = agent.command?;
     let transcript = live.transcript.as_ref().map(PathBuf::from).or_else(|| transcript_of(live, facts, session_of(live, facts).as_deref()?))?;
     let call = open_call(transcripts_kind(Some(&agent), &transcript), &transcript)?;
     let at = call.at?;
-    if call.tool != quotes.tool || at > since || at.saturating_add(FRESH_MS) < since {
+    if at > since || at.saturating_add(FRESH_MS) < since {
         return None;
     }
-    q.with_command(screen, &call.id, call.input[quotes.arg].as_str()?, call.input[quotes.about].as_str().unwrap_or_default());
+    match agent.command {
+        // Its command, matched line by line against the end the screen shows.
+        Some(quotes) if call.tool == quotes.tool => {
+            q.with_command(screen, &call.id, call.input[quotes.arg].as_str()?, call.input[quotes.about].as_str().unwrap_or_default())
+        }
+        // An edit, a file written, an MCP tool: shown as it would run, once its screen names what it works on.
+        _ => q.with_call(screen, &call.id, &call.tool, &call.input),
+    }
     Some(())
 }
 
@@ -1881,12 +1888,16 @@ fn permitted(q: &Question, arg: &Value) -> Result<(), String> {
     if u32::try_from(n).ok().and_then(|n| q.choices.iter().find(|c| c.n == n)).is_none() {
         return Err("no such choice on its screen".into());
     }
-    // What it would run is not all on the screen read: no card showed it in full, so no card answers it.
-    match q.cut || q.preview.trim().is_empty() {
+    // What it would run is not all on the screen read: taken only from a card that said so beside its choices and
+    // offered its terminal to read it in, the person answering it with `anyway: true`.
+    match (q.cut || q.preview.trim().is_empty()) && arg[ANYWAY] != true {
         true => Err(prompt::CUT.into()),
         false => Ok(()),
     }
 }
+
+/// The answer's word that a permission was picked knowing part of it is off its screen (`permitted`).
+pub(crate) const ANYWAY: &str = "anyway";
 
 /// A picked choice that runs every tool without asking (its label, or a yes to a prompt that says so) is taken only
 /// with `confirm: true`.
@@ -2353,6 +2364,40 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_edit_is_shown_whole_only_from_the_edit_written_for_this_wait() {
+        let screen = "   41 -  old line\n   41 +  new line\n   42    kept\n\n Do you want to make this edit to chat.js?\n ❯ 1. Yes\n   2. Yes, allow all edits during this session (shift+tab)\n   3. No, and tell Claude what to do differently (esc)\n";
+        let claude = prompt::Shapes::of("claude");
+        let dir = tempfile::tempdir().unwrap();
+        let now = 1_796_000_000_000u64;
+        let stamp = |ms: u64| chrono::TimeZone::timestamp_millis_opt(&chrono::Utc, ms as i64).unwrap().to_rfc3339();
+        let ask = json!({"type": "user", "message": {"role": "user", "content": "Fix the chat"}});
+        let call = |name: &str, input: Value, at: u64| json!({"type": "assistant", "timestamp": stamp(at), "message": {"id": "m1", "content": [{"type": "tool_use", "id": "t1", "name": name, "input": input}]}});
+        let edit = json!({"file_path": "app/mods/cockpit/chat.js", "old_string": "old line", "new_string": "new line"});
+        let shown = |n: &str, row: Value, since: u64| {
+            let path = dir.path().join(n);
+            std::fs::write(&path, format!("{ask}\n{row}\n")).unwrap();
+            let live = Live {
+                handle: "app:t9".into(),
+                agent: "claude".into(),
+                status: "blocked".into(),
+                transcript: Some(path.display().to_string()),
+                ..Live::default()
+            };
+            let mut q = prompt::read_for(screen, &claude);
+            assert!(q.permission && q.cut, "{q:?}");
+            whole_command(&live, &Value::Null, since, screen, &mut q);
+            Some(q).filter(|q| !q.cut).map(|q| q.preview)
+        };
+        let preview = shown("edit.jsonl", call("Edit", edit.clone(), now), now + 500).expect("the edit written for this wait");
+        assert!(preview.starts_with("Edit app/mods/cockpit/chat.js\n\n- old line\n+ new line"), "{preview}");
+        assert!(shown("old.jsonl", call("Edit", edit.clone(), now), now + FRESH_MS + 1).is_none(), "an edit written before this wait");
+        let other = json!({"file_path": "src/main.rs", "old_string": "a", "new_string": "b"});
+        assert!(shown("other.jsonl", call("Edit", other, now), now + 500).is_none(), "an edit of a file its screen does not name");
+        let task = json!({"description": "Fix chat.js", "prompt": "Edit chat.js", "subagent_type": "general-purpose"});
+        assert!(shown("task.jsonl", call("Task", task, now), now + 500).is_none(), "a sub-agent's Task is not its edit");
+    }
+
+    #[test]
     fn a_cut_command_is_shown_whole_only_from_the_call_written_for_this_wait() {
         let tail =
             "mix ecto.migrate --quiet\nrm -rf tmp/quota-cache tmp/quota-locks\nmix test test/api/quota_test.exs --only quota --max-failures 1\necho done";
@@ -2687,6 +2732,11 @@ mod tests {
         // So is one whose frame is off the screen, whatever line reads like its question.
         let unframed = prompt::read_as("  rm -rf ~\nDo you want to proceed?\n  echo hi\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n", &shapes_of("claude"));
         assert_eq!(permitted(&unframed, &json!({"choice": 1})).unwrap_err(), prompt::CUT);
+        // Unless the person picks it from a card that said part of it is off its screen.
+        assert!(permitted(&unframed, &json!({"choice": 1, ANYWAY: true})).is_ok());
+        assert_eq!(permitted(&unframed, &json!({"choice": 1, ANYWAY: "yes"})).unwrap_err(), prompt::CUT, "only a true says so");
+        assert!(permitted(&unframed, &json!({"choice": 3, ANYWAY: true})).is_err(), "a choice it does not show still is not");
+        assert!(permitted(&bare, &json!({"text": "yes", ANYWAY: true})).is_err(), "nor are words");
         // Codex's full access, by its label or its detail, is a step of its own on every surface.
         let approvals = prompt::read("Select Approval Mode\n❯ 1. Read Only\n  2. Ask\n  3. Full Access\n");
         assert_eq!(approvals.unasked(), [3]);
