@@ -7,6 +7,8 @@ must be here first.
 
 ## Unreleased
 
+- Changed: a document shown in a pane of its own has one header row: its title and line, with Review changes, Rename,
+  split, zoom and close always shown; a document of one block no longer titles its block a second time
 - Fix: in Cockpit Chat, an approval taller than its terminal keeps its choices: an edit, a file write or an MCP tool call
   shows in full from the transcript, and one that still cannot shows its choices under a warning, with a Peek at its terminal
 - Fix: a question whose choices have long descriptions reads as a menu with every choice in Chat, instead of only its last
