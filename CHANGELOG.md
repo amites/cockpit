@@ -9,6 +9,10 @@ must be here first.
 
 - Changed: a document shown in a pane of its own has one header row: its title and line, with Review changes, Rename,
   split, zoom and close always shown; a document of one block no longer titles its block a second time
+- Fix: in Cockpit Chat, an approval taller than its terminal keeps its choices: an edit, a file write or an MCP tool call
+  shows in full from the transcript, and one that still cannot shows its choices under a warning, with a Peek at its terminal
+- Fix: a question whose choices have long descriptions reads as a menu with every choice in Chat, instead of only its last
+  one, where a reply was refused as "a menu cockpit cannot read"
 - New: Cockpit Chat links PR and MR references in an agent's answer (`#7`, `!34`, `acme/api#7`, `group/sub/project!5`) to their GitHub or GitLab pages, read against the agent's PR, the repository it changed last or its folder's remote
 - New: project groups (`groups`): a folder's merge requests and tasks from its own scripts or servers, each group in
   spaces of its own (`{name, app: "inbox" | "todo", group}`), never mixed with GitHub's inbox or `todo.md`; a group's

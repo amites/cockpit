@@ -825,8 +825,12 @@ one-time key made when that menu opened: a window command from outside (`herdr-a
 no key and answers nothing. The chat's mode menu is keyed the same way; a mode that asks less (`acceptEdits`,
 `bypassPermissions`, `auto`) set any other way, the palette's ⇧⇥ entry included, goes through the chat's confirm (a real
 ⇧⇥ pressed in the chat cycles at once; an injected key does nothing). A permission the
-screen does not show in full (`cut`: no frame tells where it starts, or nothing of it was read) is answered in the agent's
-terminal: every surface says so in the hub's one wording (`terminal_only`) and offers no choice, and the hub refuses it.
+screen does not show in full (`cut`: no frame tells where it starts, or nothing of it was read) carries the hub's one
+wording (`terminal_only`). Home and the CLI offer no choice for it. The agents' card (Chat, Needs you) keeps its choices
+under a note that part of it is off the screen, with a Peek at its terminal, and its answer says so with `anyway: true`:
+the hub refuses a cut permission's answer without it. An edit, a file write, a notebook edit or an MCP tool call taller than
+its screen is shown whole from its transcript instead, when it is the one call left open, written for this wait, and its
+screen names its file or its MCP tool; a sub-agent's Task, open while its own prompts ask, never stands for one.
 A window command alone only navigates (see Window commands): what acts takes a one-time key the window minted for a
 menu's opening, a palette pick or a click (`person.js`), and a test sends every registered command bare to hold that.
 A menu a command opened (a session's start, `review:to`) takes a click only. A selection, a focus or text a command made
