@@ -16,6 +16,13 @@ static FRAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[│┃╭╮╰�
 static BESIDE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s{3,}[┌│└╭╰].*$").unwrap());
 /// Lines between two choices that still belong to the menu: a description, a blank, a separator, Submit.
 const MAX_GAP: usize = 4;
+/// How many lines of a choice's own description, indented under its label, a menu walks over between two choices: a
+/// long one wraps to many in a narrow terminal, and none of them is the gap that ends the walk.
+const DETAIL_MAX: usize = 12;
+/// A choice's line up to its label: its frame, cursor and number. Its description is indented at least this far.
+static LABEL_AT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[│┃|\s]*(?:[❯›>]\s*)?\d\.\s+").unwrap());
+/// The frame and spaces a line starts with.
+static INDENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[│┃|\s]*").unwrap());
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cursor {
@@ -202,6 +209,28 @@ impl Question {
         self.call = Some(format!("{id}\u{1f}{:016x}", fnv(command.as_bytes())));
     }
 
+    /// Shows in full a cut permission for a call other than its agent's command (an edit, a file written, an MCP tool):
+    /// `tool` and `input` are the call its transcript leaves open and `id` that call's id. Only when the screen names
+    /// what the call works on (`mention`) and its arguments, as they would read, are at most PREVIEW_MAX characters. The
+    /// preview then holds the call as it would run, nothing is cut, and the call joins the prompt's shape. Any other
+    /// prompt is left as read.
+    pub fn with_call(&mut self, screen: &str, id: &str, tool: &str, input: &Value) {
+        if !self.permission || !self.cut || id.is_empty() || !input.is_object() {
+            return;
+        }
+        let Some(named) = mention(tool, input) else { return };
+        if !screen.lines().any(|l| l.contains(&named)) {
+            return;
+        }
+        let shown = call_text(tool, input);
+        if shown.trim().is_empty() || shown.chars().count() > PREVIEW_MAX {
+            return;
+        }
+        self.preview = format!("{shown}\n\n{FROM_TRANSCRIPT}");
+        self.cut = false;
+        self.call = Some(format!("{id}\u{1f}{:016x}", fnv(format!("{tool}\u{1f}{input}").as_bytes())));
+    }
+
     /// Whether the menu approves a plan: its question or a choice names the plan or its implementation (Claude Code,
     /// Codex, Gemini), or its choices are the ones Qwen Code's docs give (proceed once or always, restore, cancel).
     fn about_plan(&self) -> bool {
@@ -367,6 +396,53 @@ pub fn read_for(screen: &str, shapes: &Shapes) -> Question {
     q
 }
 
+/// The most characters of a call's arguments a card shows read from its transcript: past it, the prompt stays cut.
+const PREVIEW_MAX: usize = 64 * 1024;
+/// The fewest characters a name needs to tell its call from another on the screen.
+const MENTION_MIN: usize = 4;
+/// Claude Code's tools whose arguments are what they do to one file, which their prompt names (`mention`).
+const FILE_TOOLS: &[(&str, &str)] = &[("Edit", "file_path"), ("MultiEdit", "file_path"), ("Write", "file_path"), ("NotebookEdit", "notebook_path")];
+
+/// What the screen of a permission for `tool` names of its call: the file an edit or a write changes, an MCP tool's
+/// own name. None for any other tool: a call whose arguments are not what runs (a sub-agent's Task, whose own prompts
+/// ask while it stays open) is never taken for the prompt on the screen.
+fn mention(tool: &str, input: &Value) -> Option<String> {
+    let named = match FILE_TOOLS.iter().find(|(t, _)| *t == tool) {
+        Some((_, arg)) => {
+            let p = input[*arg].as_str()?;
+            p.rsplit(['/', '\\']).next().unwrap_or(p).to_string()
+        }
+        None => tool.strip_prefix("mcp__").and_then(|t| t.rsplit("__").next())?.to_string(),
+    };
+    (named.chars().count() >= MENTION_MIN).then_some(named)
+}
+
+/// A call as a person reads it before it runs: an edit as the lines it takes out and puts in, a file written as its
+/// content, a notebook cell as its source, an MCP tool's call as its arguments.
+fn call_text(tool: &str, input: &Value) -> String {
+    let text = |k: &str| input[k].as_str().unwrap_or_default();
+    let marked = |mark: &str, body: &str| body.lines().map(|l| format!("{mark} {l}").trim_end().to_string()).collect::<Vec<_>>().join("\n");
+    let change = |old: &str, new: &str| [marked("-", old), marked("+", new)].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n");
+    match tool {
+        "Edit" => {
+            let all = if input["replace_all"] == true { " (every match)" } else { "" };
+            format!("Edit {}{all}\n\n{}", text("file_path"), change(text("old_string"), text("new_string")))
+        }
+        "MultiEdit" => {
+            let edits: Vec<String> = input["edits"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|e| change(e["old_string"].as_str().unwrap_or_default(), e["new_string"].as_str().unwrap_or_default()))
+                .collect();
+            format!("Edit {}\n\n{}", text("file_path"), edits.join("\n\n"))
+        }
+        "Write" => format!("Write {}\n\n{}", text("file_path"), text("content")),
+        "NotebookEdit" => format!("Edit {} ({})\n\n{}", text("notebook_path"), input["edit_mode"].as_str().unwrap_or("replace"), text("new_source")),
+        _ => format!("{tool}\n\n{}", serde_json::to_string_pretty(input).unwrap_or_default()),
+    }
+}
+
 /// What a permission cockpit cannot show in full is told, on every surface: it is answered in the agent's terminal.
 pub const CUT: &str = "Part of what it would run is off its screen: answer it in its terminal";
 
@@ -498,15 +574,25 @@ fn wrapped(full: &[char], start: usize, above: &[char], below: &[char], width: O
 fn numbered_menu(lines: &[String], screen: &str) -> Option<(Question, usize, usize)> {
     let last = (0..lines.len()).rev().find(|&i| OPTION.is_match(&lines[i]))?;
     let number = |i: usize| OPTION.captures(&lines[i]).and_then(|c| c[2].parse::<u32>().ok()).unwrap_or(0);
+    let raw: Vec<&str> = screen.lines().collect();
+    let cols = |re: &Regex, i: usize| raw.get(i).and_then(|l| re.find(l)).map_or(0, |m| m.as_str().width());
     let mut found = vec![(last, number(last))];
     let mut gap = 0;
+    let mut detail = 0;
     let mut i = last;
     while i > 0 && found[0].1 > 1 && gap <= MAX_GAP {
         i -= 1;
         if !OPTION.is_match(&lines[i]) {
-            gap += 1;
+            // A line of the description of the choice found below, indented under its label: never the end of the menu.
+            let under = !lines[i].trim().is_empty() && raw.len() == lines.len() && cols(&INDENT, i) >= cols(&LABEL_AT, found[0].0).max(1);
+            if under && detail < DETAIL_MAX {
+                detail += 1;
+            } else {
+                gap += 1;
+            }
             continue;
         }
+        detail = 0;
         if number(i) != found[0].1 - 1 {
             break;
         }
@@ -1002,6 +1088,59 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_edit_is_shown_whole_from_its_call() {
+        let tail = "   41 -  old line\n   41 +  new line\n   42    kept\n";
+        let screen = format!(
+            "{tail}\nDo you want to make this edit to chat.js?\n❯ 1. Yes\n  2. Yes, allow all edits during this session (shift+tab)\n  3. No, and tell Claude what to do differently (esc)\n"
+        );
+        let read = || read_as(&screen, &[r"^Do you want to (proceed|make this edit)\b".to_string()]);
+        let mut q = read();
+        assert!(q.permission && q.cut, "no frame on the screen: {q:?}");
+        let input = json!({"file_path": "app/mods/cockpit/chat.js", "old_string": "a\nold line", "new_string": "a\nnew line"});
+        q.with_call(&screen, "toolu_1", "Edit", &input);
+        assert!(!q.cut);
+        assert_eq!(q.preview, format!("Edit app/mods/cockpit/chat.js\n\n- a\n- old line\n+ a\n+ new line\n\n{FROM_TRANSCRIPT}"));
+        assert!(q.call.as_deref().is_some_and(|c| c.starts_with("toolu_1\u{1f}")), "the call joins its shape");
+        // A call whose file the screen does not name is another prompt's: left cut.
+        let mut other = read();
+        other.with_call(&screen, "toolu_2", "Edit", &json!({"file_path": "src/main.rs", "old_string": "x", "new_string": "y"}));
+        assert!(other.cut && other.call.is_none());
+        // An MCP tool, named on its screen.
+        let mcp = "  linear - create_issue(title: \"Fix\") (MCP)\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n";
+        let mut m = read_as(mcp, &[r"^Do you want to proceed\b".to_string()]);
+        m.with_call(mcp, "toolu_3", "mcp__linear__create_issue", &json!({"title": "Fix", "body": "Long body"}));
+        assert!(!m.cut && m.preview.starts_with("mcp__linear__create_issue\n\n{"), "{}", m.preview);
+        // A sub-agent's Task stays open while its own prompts ask: whatever the screen says of it, never their call.
+        let task = format!("● Task(Fix chat.js bug)\n{screen}");
+        let mut t = read();
+        t.with_call(&task, "toolu_6", "Task", &json!({"description": "Fix chat.js bug", "prompt": "Edit chat.js", "subagent_type": "general-purpose"}));
+        assert!(t.cut && t.call.is_none());
+        // Too much to show stays cut.
+        let mut big = read();
+        big.with_call(&screen, "toolu_4", "Write", &json!({"file_path": "chat.js", "content": "x".repeat(PREVIEW_MAX + 1)}));
+        assert!(big.cut);
+        // A permission shown whole is never touched.
+        let framed = format!("{}\nEdit file\n{screen}", "─".repeat(80));
+        let mut whole = read_as(&framed, &[r"^Do you want to (proceed|make this edit)\b".to_string()]);
+        let before = whole.preview.clone();
+        whole.with_call(&framed, "toolu_5", "Edit", &input);
+        assert!(!whole.cut && whole.preview == before && whole.call.is_none());
+    }
+
+    #[test]
+    fn a_choice_with_a_long_description_is_still_a_choice() {
+        let q = read(WORDY);
+        let labels: Vec<&str> = q.choices.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["Both (Recommended)", "Transcript only", "Always show buttons", "Type something."]);
+        assert_eq!(q.free, Some(4));
+        assert_eq!(q.cursor, Some(Cursor::On(1)));
+        assert!(q.choices[0].detail.ends_with("in the side panel."), "{:?}", q.choices[0].detail);
+        // Words that are not indented under a label still end the walk: a numbered list the agent printed above stays out.
+        let printed = "  1. Read the logs\nThen I looked at the screen and saw nothing more.\nThat was all.\nNothing here.\nStill nothing.\nOr here.\n  2. Retry\n  3. Give up\n";
+        assert_ne!(read(printed).choices.len(), 3, "{:?}", read(printed).choices);
+    }
+
+    #[test]
     fn a_draft_is_what_is_typed_in_the_box() {
         let boxed = |typed: &str, under: usize| {
             format!("⏺ Done.\n\n╭────────────────────────╮\n│ > {typed} │\n╰────────────────────────╯\n{}", "  ? for shortcuts\n".repeat(under))
@@ -1026,6 +1165,29 @@ Which date should old invoices keep?
      What reports use
   3. Type something.
   4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel";
+
+    /// A question whose first choice says a lot: in a narrow terminal its description wraps to more lines than any gap.
+    const WORDY: &str = " ☐ Long prompts
+
+When an approval prompt is too tall for the hidden terminal screen, how should
+the chat let you answer it?
+
+❯ 1. Both (Recommended)
+     Show the full request from the session transcript for any tool (edits,
+     writes, tool calls, Bash), marked as read from the transcript. When it
+     still can't be shown whole, keep the Yes/No buttons anyway, with the
+     warning and a button that opens the full terminal screen in the side
+     panel.
+  2. Transcript only
+     Show the full request from the transcript for every tool, then offer the
+     buttons. Prompts that can't be matched to the transcript keep today's
+     behaviour: no buttons.
+  3. Always show buttons
+     Keep today's preview, but always offer Yes/No with the 'part is off
+     screen' warning.
+  4. Type something.
 
 Enter to select · ↑/↓ to navigate · Esc to cancel";
 

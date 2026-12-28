@@ -150,12 +150,14 @@ test("a choice that runs every tool unasked is confirmed only from the step its 
   await settled();
   assert.equal(acts.length, 1, "the menu's own key, used once");
   assert.deepEqual(plain(acts[0].args[0]), { terminal: "app:t42", choice: 3, asked: "fedcba9876543210", confirm: true, source: "needs:confirm" });
-  // A permission cockpit cannot show in full is answered in its terminal, in the hub's words.
+  // A permission cockpit cannot show in full is still answered from its card, which says so: the answer tells the hub.
   const cut = { ...full, terminal: "app:t43", question: { ...full.question, unasked: [], cut: true, terminal_only: "Part of what it would run is off its screen: answer it in its terminal" } };
   model.answer(cx, cut, 1);
   await settled();
-  assert.equal(acts.length, 1, "nothing sent");
-  assert.equal(notices.at(-1).title, cut.question.terminal_only);
+  assert.equal(acts.length, 2, "sent");
+  assert.deepEqual(plain(acts[1].args[0]), { terminal: "app:t43", choice: 1, anyway: true, asked: "fedcba9876543210", source: "needs:click" });
+  // One shown whole says nothing of the kind.
+  assert.equal(acts[0].args[0].anyway, undefined);
 });
 
 test("a hub that does not answer allows nothing and says so", async () => {
