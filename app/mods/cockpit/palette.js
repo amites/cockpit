@@ -46,6 +46,17 @@ const FOUND = {
   changed: ["Changed", "history"], session: ["Session", "message"],
 };
 
+// What the palette calls each layout; any other is its name, capitalized.
+const LAYOUT_TITLES = { main: "Herdr", terminals: "Terminals", win98: "Herdr 98", cockpit: "Cockpit", "cockpit-chat": "Cockpit Chat" };
+// Cockpit's own layouts lead any search they match, in this order, ahead of better-scored rows.
+const LAYOUTS_FIRST = ["cockpit-chat", "cockpit"];
+
+/** Where a row goes among the layouts that lead a search: its place in LAYOUTS_FIRST, else after all of them. */
+export function leads(e) {
+  const i = e.name === "layout.switch" ? LAYOUTS_FIRST.indexOf(e.args?.name) : -1;
+  return i < 0 ? LAYOUTS_FIRST.length : i;
+}
+
 const STATUS = new Set(["working", "blocked", "failed", "done", "idle"]);
 
 // The runner of the shown layout shows one of its screens on `cockpit.go:<child>`.
@@ -330,7 +341,7 @@ export default class Palette {
       add({ name, args, group, title, words });
     }
     for (const l of layouts()) {
-      const t = { main: "Herdr", terminals: "Terminals", win98: "Herdr 98", cockpit: "Cockpit" }[l] ?? l.charAt(0).toUpperCase() + l.slice(1);
+      const t = LAYOUT_TITLES[l] ?? l.charAt(0).toUpperCase() + l.slice(1);
       add({ name: "layout.switch", args: { name: l }, group: "Layout", icon: "layout", title: `Layout: ${t}`, words: `look ${l}` });
     }
     const named = new Set(NAMED.map(([n]) => n));
@@ -371,7 +382,10 @@ export default class Palette {
     return rows;
   }
 
-  /** The rows: the agents first when nothing is typed, ranked while typing, then what the hub found. */
+  /**
+   * The rows: the agents first when nothing is typed; while typing, Cockpit's layouts when they match, then the rest
+   * ranked, then what the hub found.
+   */
   rows() {
     const q = this.input.value().trim().toLowerCase().replace(/\s+/g, "");
     if (this.sheet) return this.sheetRows(q);
@@ -391,7 +405,7 @@ export default class Palette {
         return best && { e, score: best.score, hits: best.hits, head: null };
       })
       .filter(Boolean)
-      .sort((a, b) => b.score - a.score || rank(a.e) - rank(b.e));
+      .sort((a, b) => leads(a.e) - leads(b.e) || b.score - a.score || rank(a.e) - rank(b.e));
     const found = this.found.map((f, i) => {
       const [group, icon] = FOUND[f.kind] ?? FOUND[f.app] ?? ["Found", "search"];
       return { e: { id: `found:${i}`, group, icon, title: f.title, hint: f.help, found: f }, head: FOUND_HEAD };

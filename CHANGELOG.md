@@ -7,6 +7,8 @@ must be here first.
 
 ## Unreleased
 
+- Changed: the palette lists the Cockpit Chat and Cockpit layouts first when a search matches them, Cockpit Chat
+  first, and calls the chat layout "Cockpit Chat" instead of "Cockpit-chat"
 - New: Cockpit Chat links PR and MR references in an agent's answer (`#7`, `!34`, `acme/api#7`, `group/sub/project!5`) to their GitHub or GitLab pages, read against the agent's PR, the repository it changed last or its folder's remote
 - New: project groups (`groups`): a folder's merge requests and tasks from its own scripts or servers, each group in
   spaces of its own (`{name, app: "inbox" | "todo", group}`), never mixed with GitHub's inbox or `todo.md`; a group's
