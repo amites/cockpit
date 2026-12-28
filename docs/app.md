@@ -1389,7 +1389,10 @@ Herdr app. In the app it writes no herdr tokens: what the TUI's sidebar rows sho
   a person sends from the page arrive as the shell's `grab.send {owner, markdown}` event, and the hub types them to
   that owner through `deliver`. The hub closes the browsers of sessions whose terminal is gone.
 - **Open in editor** (`editor.js`, `openInEditor(folder, machine)`) and **fork a session** (`agents fork`) are in the
-  palette and on the pane header (`{app: "pane"}`, hover: editor, fork to a tab, split, zoom, close).
+  palette and on the pane header (`{app: "pane"}`, hover: editor, fork to a tab, split, zoom, close). A show view in a
+  pane of its own gives that header its title, its line and its page (`panehead.js`, shared `cockpit.pane-heads` by
+  pane) and draws no header of its own: the pane's header shows them in one row with Review changes and every button,
+  no hover needed, and a view of one block leaves its block untitled.
 
 ## View `inbox` (the inbox tree, both halves)
 
