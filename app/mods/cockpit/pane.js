@@ -1,7 +1,8 @@
 // A pane's header in the cockpit layout (`pane.header.content` = {mod: "cockpit", props: {app: "pane"}}): the program's
 // icon, the name given to the pane else its program or title, the folder and branch, the agent's status; on hover, Open
 // in editor, Fork (an agent's session), Rename and Herdr's split, zoom and close. Herdr gives each copy `props().pane`
-// and `props().terminal`.
+// and `props().terminal`. A cockpit view that gives its header to the pane (`panehead.js`: a show view in a pane of its
+// own) is titled here instead, with its line beside the title and every button always shown, in one row.
 
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
@@ -10,6 +11,7 @@ import { tokens, alpha, Button, Spinner, RADIUS, TEXT } from "./ui.js";
 import { openInEditor, editorLabel } from "./editor.js";
 import * as hub from "./hub.js";
 import { agentStatus } from "./fleet.js";
+import { paneHead, openReviewPanel } from "./panehead.js";
 
 function programIcon(p, size, color) {
   if (!p?.icon) return null;
@@ -63,11 +65,14 @@ export default class PaneHeader {
     const p = this.me();
     if (!p) return div();
     const pane = p.pane;
-    const name = p.name || (p.program?.agent || p.program?.shell ? p.program.name : null) || p.title || p.program?.name || p.mod || "shell";
+    const head = p.terminal ? null : paneHead(pane);
+    const name = p.name || head?.title || (p.program?.agent || p.program?.shell ? p.program.name : null) || p.title || p.program?.name || p.mod || "shell";
     const pic = programIcon(p.program, 14, k.dim);
     const st = this.status(k, p.status);
     const act = (id, icon, tooltip, onClick) => Button(`ph-${id}-${pane}`, { icon, size: "icon-sm", variant: "ghost", tooltip, onClick: (e, cx) => { cx.stop_propagation(); onClick(); } });
     const actions = [
+      head?.url && act("pg", "external", `Open ${head.url}  o`, () => hub.openUrl(head.url).catch(() => {})),
+      head && act("rv", "git-compare", "Review the agent's changes", () => openReviewPanel()),
       p.cwd && act("ed", "code", `Open in ${this.editor}`, () => this.openEditor(p)),
       p.terminal && isAgent(p) && act("fk", "git-fork", "Fork this session to a new tab", () => this.fork(p)),
       // A Herdr that names panes says so with `name` (null until someone does).
@@ -91,9 +96,9 @@ export default class PaneHeader {
       .on_click(() => run("pane.focus", { pane }))
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_none().truncate().max_w(260).font_medium().text_color(k.foreground).child(name))
-      .child(div().flex_1().min_w(0).truncate().text_color(k.dim).child(folder(p.cwd)))
-      .when(Boolean(p.branch) && !this.hovered, (el) => el.child(div().flex_none().truncate().max_w(180).text_size(TEXT.xs).text_color(k.mutedFg).child(p.branch)))
+      .child(div().flex_1().min_w(0).truncate().text_color(k.dim).child(head ? head.sub ?? "" : folder(p.cwd)))
+      .when(Boolean(p.branch) && !this.hovered && !head, (el) => el.child(div().flex_none().truncate().max_w(180).text_size(TEXT.xs).text_color(k.mutedFg).child(p.branch)))
       .when(Boolean(st), (el) => el.child(st))
-      .when(this.hovered, (el) => el.child(h_flex().flex_none().gap(2).items_center().children(actions)));
+      .when(this.hovered || Boolean(head), (el) => el.child(h_flex().flex_none().gap(2).items_center().children(actions)));
   }
 }

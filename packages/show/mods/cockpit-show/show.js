@@ -5,7 +5,7 @@
 
 import { div, image, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex, v_virtual_list, Scrollbar, InputState, Input, TextView } from "gpui-base";
-import { exec, appHome, focused, run, readTextFile, layout, shared, setShared, props, settings, window as win } from "herdr";
+import { exec, appHome, focused, run, readTextFile, layout, shared, setShared, props, settings, panes, window as win } from "herdr";
 import * as hub from "./hub.js";
 import { take } from "./person.js";
 import { layoutName, frontAgent, CHAT_SUBJECT, PENDING_VIEW } from "./screens.js";
@@ -17,6 +17,7 @@ import { DiffView } from "./diff.js";
 import { windowHidden } from "./front.js";
 import { CodeBlocks, segments } from "./codeblock.js";
 import { MOD } from "./mod.js";
+import { paneHead, publishHead, openReviewPanel } from "./panehead.js";
 
 const ICON = {
   markdown: "file-text", stats: "chart-column", table: "table", chart: "chart-column", flow: "workflow", mermaid: "workflow", blueprint: "map", sequence: "list-ordered",
@@ -30,6 +31,8 @@ const hhmm = (ms) => {
   const d = new Date(ms);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
+/** The line under a view's title: its name, when it was written, how many blocks it holds. */
+const subline = (view) => `${view.name} · ${hhmm(view.at)} · ${view.blocks.length} block${view.blocks.length === 1 ? "" : "s"}`;
 const ago = (ms) => (!ms ? "" : Date.now() - ms < 45000 ? "just now" : `${dur(Date.now() - ms)} ago`);
 // Answers a block takes again and again rather than once.
 const REPEATED = ["comment", "review", "blueprint"];
@@ -108,6 +111,11 @@ export default class Show {
     this.toasts = new Toaster();
     this.handle = cx.focus_handle();
     this.input = InputState.new({ placeholder: "Leave a comment…" });
+    // A copy in a pane of its own finds that pane, so its header and the pane's draw as one row.
+    if (this.name) this.keptPane().then((pane) => {
+      if (pane && !this.pane) this.pane = pane;
+      cx.notify();
+    });
     this.input.on("submit", (_e, cx) => {
       this.activeDiff()?.commit();
       this.handle.focus();
@@ -389,11 +397,32 @@ export default class Show {
 
   /** Closes this view's pane: the one the plugin named with `show:pane`, else the one it wrote to <name>.app (the message can
    *  reach a view still starting); without either nothing (a close without a pane takes the focused one). */
-  async hide() {
+  /** The pane this copy was split into, as the show tool kept it (`show/<name>.app`), or null. */
+  async keptPane() {
+    if (this.pane) return this.pane;
     const { cache, machine } = await hub.install().catch(() => ({}));
-    const kept = !this.pane && cache ? await readTextFile(`${cache}/show/${this.name}.app`, machine ? { on: machine } : undefined).then((t) => JSON.parse(t).pane).catch(() => null) : null;
-    const pane = this.pane ?? kept;
+    return cache ? readTextFile(`${cache}/show/${this.name}.app`, machine ? { on: machine } : undefined).then((t) => JSON.parse(t).pane ?? null).catch(() => null) : null;
+  }
+
+  async hide() {
+    const pane = await this.keptPane();
     if (pane) run("pane.close", { pane });
+  }
+
+  /**
+   * Whether the pane's header draws this copy's header in its own row: a copy in a pane it found, still open and still
+   * a cockpit view's (a kept id an app restart gave to a terminal or another mod's pane leaves the copy its own header).
+   */
+  merged() {
+    return Boolean(this.name && this.pane && panes()?.some((p) => p.pane === this.pane && !p.terminal && p.mod === MOD));
+  }
+
+  /** Gives the pane's header the view's title, its line and its page, deferred out of the draw: a write draws again. */
+  publish(cx, view) {
+    const head = { title: view?.title ?? this.name, sub: view ? subline(view) : "", url: view?.url ?? null };
+    if (JSON.stringify(paneHead(this.pane)) === JSON.stringify(head)) return;
+    const pane = this.pane;
+    cx.timer.after(0, () => publishHead(pane, head, (panes() ?? []).map((p) => p.pane)));
   }
 
   copyCsv(cx, b) {
@@ -491,13 +520,8 @@ export default class Show {
   }
 
   openReview() {
-    // This copy shows the views of the agent in front (`followed`), so the review opens in that subject's panel. The
-    // flags are set as openPanel sets them (`cockpit.panel.open`, `cockpit.panel.child` in commands.js), so a subject
-    // leaving before the layout catches up keeps the review.
-    setShared("cockpit.panel.open", true);
-    setShared("cockpit.panel.child", "review");
-    run("layout.show", { id: "panel" });
-    run("layout.select", { stack: "panel-body", child: "review" });
+    // This copy shows the views of the agent in front (`followed`), so the review opens in that subject's panel.
+    openReviewPanel();
   }
 
   blockKey(b, e, cx) {
@@ -656,7 +680,9 @@ export default class Show {
           cx.notify();
         }
       });
-    root = root.child(this.header(k, view, narrow));
+    const merged = this.merged();
+    if (merged) this.publish(cx, view);
+    else root = root.child(this.header(k, view, narrow));
     if (!view) {
       const waiting = this.status !== "live" && !this.data;
       root = root.child(waiting
@@ -677,7 +703,7 @@ export default class Show {
       .child(h_flex().size(24).flex_none().rounded(RADIUS.md).items_center().justify_center().bg(alpha(k.ring, 0.14)).child(Icon("sparkles", { size: 14, color: k.ring })))
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().text_size(TEXT.base).font_semibold().child(title))
-        .when(Boolean(view), (e) => e.child(div().truncate().text_size(TEXT.xs).text_color(k.mutedFg).child(`${view.name} · ${hhmm(view.at)} · ${view.blocks.length} block${view.blocks.length === 1 ? "" : "s"}`))))
+        .when(Boolean(view), (e) => e.child(div().truncate().text_size(TEXT.xs).text_color(k.mutedFg).child(subline(view)))))
       .when(Boolean(view?.url), (e) => e.child(Button("show-page", { icon: "external", label: narrow ? undefined : "Page", size: narrow ? "icon-sm" : "sm", variant: "ghost", kbd: narrow ? undefined : "o", tooltip: `Open ${view.url}`, onClick: () => this.openUrl(view.url) })))
       .child(Button("show-review", { icon: "git-compare", size: "icon-sm", variant: "ghost", tooltip: "Review the agent's changes (r)", onClick: () => this.openReview() }))
       .when(Boolean(this.name), (e) => e.child(Button("show-hide", { icon: "x", size: "icon-sm", variant: "ghost", tooltip: "Hide (q): Documents in the status bar brings it back", onClick: () => this.hide() })))
@@ -709,20 +735,24 @@ export default class Show {
         .hover((s) => s.text_color(k.foreground)).tooltip("The block above  k").on_click((_e, cx) => { this.first = Math.max(0, this.first - 1); cx.notify(); })
         .child(Icon("chevron-up", { size: 14 })).child(`${this.first} block${this.first === 1 ? "" : "s"} above`).child(div().flex_1()).child(Kbd("k")));
     }
-    return col.children(blocks.map((b) => this.card(k, b, cx, inner - (narrow ? 16 : 32), narrow)));
+    // A view of one block in a pane of its own is titled once, in the pane's header.
+    const titled = !(view.blocks.length === 1 && this.merged());
+    return col.children(blocks.map((b) => this.card(k, b, cx, inner - (narrow ? 16 : 32), narrow, titled)));
   }
 
-  card(k, b, cx, room, narrow) {
+  card(k, b, cx, room, narrow, titled = true) {
     const focused = this.focus === b.n;
     const live = this.live.get(this.liveKey(b));
     const refreshed = b.refreshed_at ?? live?.data?.at;
-    // A blueprint draws its own header: title, age, zoom.
-    const head = b.type === "blueprint" ? null : h_flex().gap(8).items_center().min_h(24)
-      .child(Icon(ICON[b.type] ?? "layers", { size: 14, color: k.mutedFg }))
-      .child(div().flex_1().min_w(0).truncate().text_size(TEXT.base).font_semibold().child(b.title ?? this.typeName(b)))
+    const acts = this.actions(k, b, cx, narrow);
+    // A blueprint draws its own header: title, age, zoom. An untitled card keeps its row only for what else it holds.
+    const bare = !titled && !refreshed && !b.live && !acts.length;
+    const head = b.type === "blueprint" || bare ? null : h_flex().gap(8).items_center().min_h(24)
+      .when(titled, (e) => e.child(Icon(ICON[b.type] ?? "layers", { size: 14, color: k.mutedFg })))
+      .child(div().flex_1().min_w(0).truncate().text_size(TEXT.base).font_semibold().child(titled ? b.title ?? this.typeName(b) : ""))
       .when(Boolean(refreshed), (e) => e.child(div().flex_none().text_size(TEXT.xs).text_color(k.mutedFg).child(`refreshed ${hhmm(refreshed)}`)))
       .when(Boolean(b.live) && b.type !== "diff", (e) => e.child(div().id(`show-live-${b.n}`).size(6).rounded_full().bg(k.success).loop("opacity", { from: 0.35, to: 1, period: 2000 })))
-      .children(this.actions(k, b, cx, narrow));
+      .children(acts);
     let body;
     try {
       body = this.blockBody(k, b, cx, room, narrow);
