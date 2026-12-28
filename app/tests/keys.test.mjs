@@ -13,7 +13,7 @@ const tree = (stack, active, inner = null) => ({ id: "root", children: [{ id: st
 
 // The mod loaded in a VM with Herdr's natives stubbed: `shared` holds the layout, `bound` is what keys() returns, `shown`
 // the layout tree layout() returns, `hub` the views the hub answers; `calls` records every command run and hub act.
-async function fixture({ layout = "cockpit", bound = [], agents = [], focused = {}, hub = {}, shown = null, app: appShown = null, terms = null, platform = "macos", config = null } = {}) {
+async function fixture({ layout = "cockpit", bound = [], agents = [], focused = {}, hub = {}, shown = null, app: appShown = null, terms = null, platform = "macos", config = null, layouts = [] } = {}) {
   const calls = [];
   const views = [];
   const shared = { layout, "cockpit.app": appShown };
@@ -25,7 +25,7 @@ async function fixture({ layout = "cockpit", bound = [], agents = [], focused = 
       commands: () => [{ name: "pane.split", args: [{ name: "direction" }] }, { name: "tab.select", args: [{ name: "index" }] }],
       agents: () => agents,
       spaces: () => [],
-      layouts: () => [],
+      layouts: () => layouts,
       window: () => ({ platform }),
       // config.json, as config.js reads it through cockpit.json's paths.
       appHome: () => "/app",
@@ -554,6 +554,19 @@ test("a query nothing matches offers Start work on it: the dialog in Cockpit, th
   assert.ok(!p.rows().some((r) => r.e.fallback), "a command matches: no Start work row");
   Object.assign(p, { input: { value: () => "zz-qq redirect" }, found: [{ kind: "session", title: "Daily quotas for ENG-412", target: {} }] });
   assert.deepEqual(plain(p.rows().map((r) => (r.e.fallback ? "start" : "found"))), ["found", "start"], "past sessions the hub found, then Start work");
+});
+
+test("Cockpit's layouts lead the search when they match: Cockpit Chat, then Cockpit, ahead of better matches", async () => {
+  const f = await fixture({ layouts: ["main", "cockpit", "cockpit-chat", "terminals"] });
+  const p = palette(f.mod, []);
+  const titles = (q) => (Object.assign(p, { input: { value: () => q }, found: [] }), plain(p.rows().map((r) => r.e.title)));
+  const layout = titles("layout");
+  assert.deepEqual(layout.slice(0, 2), ["Layout: Cockpit Chat", "Layout: Cockpit"]);
+  assert.ok(layout.indexOf("Layout: Terminals") > 1 && layout.indexOf("Layout: Herdr") > 1, "the other layouts follow");
+  const chat = titles("chat");
+  assert.equal(chat[0], "Layout: Cockpit Chat", "ahead of the commands that score better on it");
+  assert.ok(chat.length > 1 && !chat.includes("Layout: Cockpit"), "Cockpit is listed only when it matches");
+  assert.ok(!titles("terminals").slice(0, 1).includes("Layout: Cockpit Chat"), "a query neither matches leaves them out");
 });
 
 test("an empty query lists the hub's agents first, in its order, then what was picked lately; the selection keeps its entry", async () => {

@@ -7,6 +7,8 @@ must be here first.
 
 ## Unreleased
 
+- Changed: the palette lists the Cockpit Chat and Cockpit layouts first when a search matches them, Cockpit Chat
+  first, and calls the chat layout "Cockpit Chat" instead of "Cockpit-chat"
 - Changed: a document shown in a pane of its own has one header row: its title and line, with Review changes, Rename,
   split, zoom and close always shown; a document of one block no longer titles its block a second time
 - Fix: in Cockpit Chat, an approval taller than its terminal keeps its choices: an edit, a file write or an MCP tool call
